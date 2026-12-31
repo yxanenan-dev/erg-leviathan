@@ -647,6 +647,96 @@ test('High-speed mesa deflection applies controlled speedScrub and keeps all 48 
   assert.ok(totalScrub > 0.02, `Expected controlled cumulative mesa speedScrub > 0.02, got ${totalScrub}`);
 });
 
+test('Deep SPACE dive and recovery maintain continuous parabolic curvature along anterior 18 rings without mid-body dip', () => {
+  const sim = new LeviathanStateMachine({ getSandHeight });
+  sim.plantPulseStake(0, 14, 0, -1);
+  for (let i = 0; i < 450 && sim.state !== LeviathanState.CRUISING; i++) {
+    sim.step(0.04, { nomadX: 0, nomadY: getSandHeight(0, 14), nomadZ: 14 });
+  }
+  const seg = sim.nodes[8];
+  sim.tryMount(seg.x + 10, seg.y, seg.z);
+  for (let i = 0; i < 40 && sim.state !== LeviathanState.RIDING; i++) {
+    sim.step(0.04, { nomadX: seg.x, nomadY: seg.y, nomadZ: seg.z });
+  }
+  assert.equal(sim.state, LeviathanState.RIDING);
+
+  let maxAdjPitchKink = 0;
+  let worstMidSagBelowEndpoints = 0;
+
+  // Hold Space for deep dive (1.0s), then release for full breach & recovery (2.6s)
+  for (let step = 0; step < 90; step++) {
+    const diveHeld = step < 25;
+    sim.step(0.04, {
+      nomadX: sim.nodes[7].x,
+      nomadY: sim.nodes[7].y,
+      nomadZ: sim.nodes[7].z,
+      diveHeld,
+      diveTapped: step === 0,
+    });
+
+    // Check smooth adjacent pitch delta across anterior 18 rings
+    for (let i = 1; i < 18; i++) {
+      const a = sim.nodes[i - 1];
+      const b = sim.nodes[i];
+      const c = sim.nodes[i + 1];
+      const dy1 = a.y - b.y;
+      const dh1 = Math.hypot(a.x - b.x, a.z - b.z) || 1e-4;
+      const dy2 = b.y - c.y;
+      const dh2 = Math.hypot(b.x - c.x, b.z - c.z) || 1e-4;
+      const kink = Math.abs(Math.atan2(dy1, dh1) - Math.atan2(dy2, dh2));
+      if (kink > maxAdjPitchKink) maxAdjPitchKink = kink;
+    }
+
+    // During dive & recovery, segments 2-10 must never sag steeply beneath the head-to-seg18 envelope
+    const rel0 = sim.nodes[0].y - getSandHeight(sim.nodes[0].x, sim.nodes[0].z);
+    const rel18 = sim.nodes[18].y - getSandHeight(sim.nodes[18].x, sim.nodes[18].z);
+    const minEndRel = Math.min(rel0, rel18);
+    for (let i = 2; i <= 10; i++) {
+      const reli = sim.nodes[i].y - getSandHeight(sim.nodes[i].x, sim.nodes[i].z);
+      const sag = minEndRel - reli;
+      if (sag > worstMidSagBelowEndpoints) worstMidSagBelowEndpoints = sag;
+    }
+  }
+
+  assert.ok(
+    maxAdjPitchKink < 0.34,
+    `Expected smooth anterior-18 pitch continuity (<0.34 rad kink), got ${maxAdjPitchKink.toFixed(3)} rad`
+  );
+  assert.ok(
+    worstMidSagBelowEndpoints < 2.4,
+    `Expected segments 2-10 not to dip steeply beneath head/ridge envelope (<2.4m sag), got ${worstMidSagBelowEndpoints.toFixed(2)}m`
+  );
+});
+
+test('APPROACHING wake maintains prominent ridge amplitude and radius from 250m out, and tail taper is C1-smooth', () => {
+  const sim = new LeviathanStateMachine({ getSandHeight });
+  sim.plantPulseStake(0, 14, 0, -1);
+
+  let farWakeAmp = 0;
+  let farWakeRad = 0;
+  for (let i = 0; i < 120; i++) {
+    sim.step(0.04, { nomadX: 0, nomadY: getSandHeight(0, 14), nomadZ: 14 });
+    if (sim.state === LeviathanState.APPROACHING && sim.approachDistance > 180) {
+      farWakeAmp = Math.max(farWakeAmp, sim.wakeAmplitude);
+      farWakeRad = Math.max(farWakeRad, sim.wakeRadius);
+    }
+  }
+
+  assert.ok(farWakeAmp >= 6.0, `Expected prominent 250m wake amplitude >=6.0m, got ${farWakeAmp.toFixed(2)}m`);
+  assert.ok(farWakeRad >= 24.0, `Expected broad 250m wake radius >=24m, got ${farWakeRad.toFixed(2)}m`);
+
+  // Verify C1-smooth posterior tail taper (decreasing deltas at tail tip, sleek <=0.55m tip)
+  const tipR = computeSegmentRadius(SEGMENT_COUNT - 1);
+  const dLast = computeSegmentRadius(SEGMENT_COUNT - 2) - tipR;
+  const dMid = computeSegmentRadius(32) - computeSegmentRadius(33);
+  assert.ok(tipR >= 0.35 && tipR <= 0.55, `Expected sleek tapered tail tip 0.35-0.55m, got ${tipR.toFixed(3)}m`);
+  assert.ok(
+    dLast < dMid * 0.4,
+    `Expected smooth asymptotic tail taper at tip (dLast=${dLast.toFixed(3)} << dMid=${dMid.toFixed(3)})`
+  );
+});
+
+
 
 
 

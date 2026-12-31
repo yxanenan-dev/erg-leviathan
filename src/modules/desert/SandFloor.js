@@ -795,16 +795,16 @@ export class SandFloor {
       const rightX = -dirZ;
       const rightZ = dirX;
 
-      // Elongated churning subterranean sand-mound ridge wake (stretched aft along travel direction)
-      const influence = rad * 1.9;
+      // Prominent elongated rolling subterranean dune-ridge wake (bold sunlit crest + twin berms + trailing trough)
+      const influence = rad * 2.1;
       const minX = Math.max(0, Math.floor((localX - influence + half) / step));
       const maxX = Math.min(segs, Math.ceil((localX + influence + half) / step));
       const minZ = Math.max(0, Math.floor((localZ - influence + half) / step));
       const maxZ = Math.min(segs, Math.ceil((localZ + influence + half) / step));
 
       if (minX <= maxX && minZ <= maxZ) {
-        const invLatSq = 1.0 / (rad * rad * 0.62);
-        const invFwdSq = 1.0 / (rad * rad * 1.85);
+        const invLatSq = 1.0 / (rad * rad * 0.56);
+        const invFwdSq = 1.0 / (rad * rad * 2.15);
         const t = this._state.elapsedTime;
         for (let iz = minZ; iz <= maxZ; iz++) {
           for (let ix = minX; ix <= maxX; ix++) {
@@ -814,25 +814,33 @@ export class SandFloor {
             // Project into Leviathan approach frame: along > 0 ahead, along < 0 trailing ridge
             const along = dx * dirX + dz * dirZ;
             const across = dx * rightX + dz * rightZ;
-            // Shift crest slightly aft so a plunging bow-mound leads a churning dorsal sand ridge
-            const shiftedAlong = along + rad * 0.35;
+            // Leading surging prow crest transitioning into elongated churning dorsal mound
+            const shiftedAlong = along + rad * 0.42;
             const anisoDistSq = across * across * invLatSq + shiftedAlong * shiftedAlong * invFwdSq;
-            if (anisoDistSq < 2.6) {
-              const falloff = Math.exp(-anisoDistSq * 1.55);
-              // Subtle displaced shoulder berms + churning ridge ripple
-              const churn = 0.86 + 0.14 * Math.sin(along * 0.32 - t * 8.5);
-              const crestLift = amp * falloff * churn;
-              // Slight trailing trough behind the crest for visceral plowed-dune silhouette
-              const troughFactor = along < -rad * 0.3 ? Math.exp(-across * across * invLatSq * 2.2) * Math.exp(-Math.pow((along + rad * 0.95) / (rad * 0.65), 2)) : 0;
-              const lift = crestLift - amp * 0.28 * troughFactor;
+            if (anisoDistSq < 3.0) {
+              const falloff = Math.exp(-anisoDistSq * 1.38);
+              // Rolling traveling earth-swell ripple + sharper sunlit prow wave
+              const churn = 0.86 + 0.14 * Math.sin(along * 0.28 - t * 9.5);
+              const prowBoost = along > -rad * 0.22 ? 1.2 : 1.0;
+              const crestLift = amp * falloff * churn * prowBoost;
+              // Deeper trailing plowed trough behind the advancing dome for ominous silhouette contrast
+              const troughFactor =
+                along < -rad * 0.32
+                  ? Math.exp(-across * across * invLatSq * 1.9) *
+                    Math.exp(-Math.pow((along + rad * 1.02) / (rad * 0.72), 2))
+                  : 0;
+              const lift = crestLift - amp * 0.38 * troughFactor;
               pos.setY(idx, this._baseHeights[idx] + lift);
 
-              const slopeFactor = -lift * 0.14;
+              // Physically accurate outward anisotropic gradient normals so sunlight pops the advancing ridge crest
+              const gradScale = 3.15 * crestLift;
+              const gAcross = across * invLatSq * gradScale;
+              const gAlong = shiftedAlong * invFwdSq * gradScale;
               const wx = pos.getX(idx) + this._snapX;
               const wz = pos.getZ(idx) + this._snapZ;
               getSandNormal(wx, wz, this._tmpNormal);
-              this._tmpNormal.x += dx * slopeFactor;
-              this._tmpNormal.z += dz * slopeFactor;
+              this._tmpNormal.x += gAcross * rightX + gAlong * dirX;
+              this._tmpNormal.z += gAcross * rightZ + gAlong * dirZ;
               this._tmpNormal.normalize();
               norm.setXYZ(idx, this._tmpNormal.x, this._tmpNormal.y, this._tmpNormal.z);
             }

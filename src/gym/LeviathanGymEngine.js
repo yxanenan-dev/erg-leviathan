@@ -898,6 +898,12 @@ export class LeviathanGymEngine {
     this._mountStartOffset = new THREE.Vector3();
     this._mountSideSign = 1;
     this._mountCamHandoffTimer = 0;
+    this._dismountCamHandoffTimer = 0;
+    this._dismountBlend = 0;
+    this._dismountElapsed = 0;
+    this._dismountCraterPos = new THREE.Vector3();
+    this._hasDismountCrater = false;
+    this._colossusCamBlend = 0;
 
     // Arhythmic Drift-Step cadence & zero-GC IK/collision scratch structures
     this._driftCadence = new DriftStepCadence();
@@ -982,6 +988,7 @@ export class LeviathanGymEngine {
       brake: false,
       diveHeld: false,
       diveTapped: false,
+      powerCarve: false,
     };
 
     this._onResize = this._onResize.bind(this);
@@ -1101,6 +1108,9 @@ export class LeviathanGymEngine {
     this._events.on('leviathan:diveStart', () => {
       this._addTrauma(0.2);
     });
+    this._events.on('leviathan:powerCarve', (p) => {
+      this._addTrauma(0.22 * (p?.intensity ?? 0.85));
+    });
     this._events.on('leviathan:mesaScrape', (p) => {
       this._addTrauma(0.14 + (p?.intensity ?? 0.5) * 0.16);
     });
@@ -1116,6 +1126,10 @@ export class LeviathanGymEngine {
       this._vRight.set(fwd.z, 0, -fwd.x).normalize();
       this._vTmp.subVectors(this._nomadPos, this._state.leviathanHeadPosition);
       this._mountSideSign = this._vTmp.dot(this._vRight) >= 0 ? 1 : -1;
+      this._dismountCamHandoffTimer = 0;
+      this._dismountBlend = 0;
+      this._dismountElapsed = 0;
+      this._hasDismountCrater = false;
 
       this._addTrauma(0.24);
     });
@@ -1124,6 +1138,12 @@ export class LeviathanGymEngine {
       this._mountCamHandoffTimer = 0.42;
       this._orbitIdleTimer = 2.0;
       this._addTrauma(0.18);
+    });
+    this._events.on('leviathan:diveCrater', (crater) => {
+      if (crater) {
+        this._dismountCraterPos.set(crater.x, crater.y, crater.z);
+        this._hasDismountCrater = true;
+      }
     });
     this._events.on('leviathan:dismount', (launch) => {
       this._nomadVel.set(launch.vx, launch.vy, launch.vz);
@@ -1135,6 +1155,13 @@ export class LeviathanGymEngine {
       this._nomad.bodyGroup.rotation.set(0, 0, 0);
       this._nomad.torsoGroup.rotation.set(0, 0, 0);
       this._nomad.root.rotation.set(0, this._nomadYaw, 0);
+      // Lock follow anchor tightly and initiate seamless RIDING -> DISMOUNTING -> DORMANT blend
+      this._camAnchorPos.copy(this._nomadPos);
+      this._camAnchorVel.set(0, 0, 0);
+      this._dismountCamHandoffTimer = 0.42;
+      this._dismountBlend = 1.0;
+      this._dismountElapsed = 0;
+      this._orbitIdleTimer = 2.0;
       this._addTrauma(0.32);
     });
 
@@ -1257,6 +1284,11 @@ export class LeviathanGymEngine {
     this._camTargetVel.set(0, 0, 0);
     this._orbitIdleTimer = 2.0;
     this._mountCamHandoffTimer = 0;
+    this._dismountCamHandoffTimer = 0;
+    this._dismountBlend = 0;
+    this._dismountElapsed = 0;
+    this._hasDismountCrater = false;
+    this._colossusCamBlend = 0;
     this._trauma = 0;
 
     this._nomad.root.position.copy(this._nomadPos);
@@ -1408,16 +1440,16 @@ export class LeviathanGymEngine {
     }
     if (st === LeviathanState.RIDING) {
       const divePhase = this._state.leviathanDivePhase;
-      let sub = 'Hold [SPACE] to dive & breach · Hold [Q] for Apex Stance';
+      let sub = 'Hold [SPACE] to dive & breach · Hold [Q] + [A/D] to Power-Carve';
       if (divePhase === 'DIVING') {
         sub = 'Diving deep through soft sand — release [SPACE] to erupt skyward';
-      } else if (this._state.apexStanceFactor > 0.45) {
-        sub = 'Apex Stance — towering into the desert gale';
+      } else if (this._state.leviathanCarveFactor > 0.45) {
+        sub = 'Power-Carve R-Turn — counterweight braced against the flank';
       } else if (divePhase === 'BREACHING' || this._state.leviathanBreachBoost > 0.15) {
         sub = 'Soft-Sand Breach Surge — carving at peak desert velocity';
       }
       return {
-        prompt: '[A/D] Steer · [W/Shift] Surge · [SPACE] Dive · [Q] Apex · [F] Dismount',
+        prompt: '[A/D] Steer · [W/Shift] Surge · [SPACE] Dive · [Q] Power-Carve · [F] Dismount',
         subPrompt: sub,
       };
     }
@@ -1632,52 +1664,61 @@ export class LeviathanGymEngine {
 
       this._leviathan.getRiderAnchorTransform(this._vAnchorPos, this._qAnchor);
       const t = this._state.mountProgress;
-      // Reel briskly inward in the moving dorsal saddle's relative frame (zero side-lag / zero spine clipping!)
-      const remain = Math.pow(1 - t, 2.35);
+      // Low, fast, aggressive diagonal whip-arc hugging the Leviathan's rising flank straight onto the ridge
+      const remain = Math.pow(1 - t, 2.85);
       const startDist = this._mountStartOffset.length();
-      const arcHeight = THREE.MathUtils.clamp(3.1 + startDist * 0.14, 3.6, 5.8);
-      const arcLift = Math.sin(t * Math.PI) * arcHeight * (1.0 - t * 0.28);
-      this._nomadPos.copy(this._vAnchorPos).addScaledVector(this._mountStartOffset, remain);
+      const arcHeight = THREE.MathUtils.clamp(0.85 + startDist * 0.045, 0.95, 1.85);
+      const arcLift = Math.sin(t * Math.PI) * arcHeight * (1.0 - t * 0.35);
+      const fwd = this._state.leviathanForward;
+      this._vRight.set(fwd.z, 0, -fwd.x).normalize();
+      const flankHug = Math.sin(t * Math.PI) * (1 - t) * 1.15 * this._mountSideSign;
+      this._nomadPos
+        .copy(this._vAnchorPos)
+        .addScaledVector(this._mountStartOffset, remain)
+        .addScaledVector(this._vRight, flankHug);
       this._nomadPos.y += arcLift;
 
       nom.root.position.copy(this._nomadPos);
-      nom.root.quaternion.slerp(this._qAnchor, 1 - Math.exp(-10 * dt));
+      nom.root.quaternion.slerp(this._qAnchor, 1 - Math.exp(-15 * dt));
       nom.bodyGroup.scale.set(1, 1, 1);
       nom.bodyGroup.position.set(0, 0, 0);
-      nom.bodyGroup.rotation.x += (-0.16 - nom.bodyGroup.rotation.x) * (1 - Math.exp(-8 * dt));
-      nom.bodyGroup.rotation.y += (Math.PI - nom.bodyGroup.rotation.y) * (1 - Math.exp(-7 * dt));
-      nom.bodyGroup.rotation.z *= Math.exp(-8 * dt);
-      nom.torsoGroup.position.set(0, 0.91, 0);
-      nom.torsoGroup.rotation.set(-0.14, 0, 0);
+      // Aggressive forward diagonal whip lean into the tether line (eliminates stiff vertical stilt-walking!)
+      const whipPitch = -0.44 * Math.sin(t * Math.PI);
+      const whipRoll = -this._mountSideSign * 0.24 * Math.sin(t * Math.PI);
+      nom.bodyGroup.rotation.x += (whipPitch - nom.bodyGroup.rotation.x) * (1 - Math.exp(-14 * dt));
+      nom.bodyGroup.rotation.y += (Math.PI - nom.bodyGroup.rotation.y) * (1 - Math.exp(-12 * dt));
+      nom.bodyGroup.rotation.z += (whipRoll - nom.bodyGroup.rotation.z) * (1 - Math.exp(-14 * dt));
+      nom.torsoGroup.position.set(0, 0.84, 0);
+      nom.torsoGroup.rotation.set(-0.28, 0, 0);
       nom.contactShadow.visible = false;
 
-      // Dynamic airborne grapple pose: both arms reaching cleanly forward (+X rot -> -Z) toward dorsal sockets
-      nom.armL.rotation.set(1.32, 0.14, -0.18);
-      nom.elbowL.rotation.set(0.32, 0, 0);
-      nom.armR.rotation.set(1.32, -0.14, 0.18);
-      nom.elbowR.rotation.set(0.32, 0, 0);
-      nom.legL.position.set(-0.118, 0.91, 0);
-      nom.legR.position.set(0.118, 0.91, 0);
-      nom.legL.rotation.set(0.42, 0, -0.14);
-      nom.kneeL.rotation.set(-0.68, 0, 0);
-      nom.ankleL.rotation.set(0.26, 0, 0.14);
-      nom.legR.rotation.set(-0.16, 0, 0.14);
-      nom.kneeR.rotation.set(-0.48, 0, 0);
-      nom.ankleR.rotation.set(0.64, 0, -0.14);
+      // Tight kinetic grapple tuck: arms hauled hard forward along tethers, legs tucked cleanly for ridge landing
+      nom.armL.rotation.set(1.42, 0.14, -0.18);
+      nom.elbowL.rotation.set(0.38, 0, 0);
+      nom.armR.rotation.set(1.42, -0.14, 0.18);
+      nom.elbowR.rotation.set(0.38, 0, 0);
+      nom.legL.position.set(-0.118, 0.84, 0);
+      nom.legR.position.set(0.118, 0.84, 0);
+      nom.legL.rotation.set(0.62, 0, -0.12);
+      nom.kneeL.rotation.set(-1.05, 0, 0);
+      nom.ankleL.rotation.set(0.42, 0, 0.12);
+      nom.legR.rotation.set(0.24, 0, 0.12);
+      nom.kneeR.rotation.set(-0.82, 0, 0);
+      nom.ankleR.rotation.set(0.54, 0, -0.12);
 
-      nom.coatPanels.fl.rotation.x = 0.25;
-      nom.coatPanels.fr.rotation.x = 0.25;
-      nom.coatPanels.bl.rotation.x = 0.42;
-      nom.coatPanels.br.rotation.x = 0.42;
+      nom.coatPanels.fl.rotation.x = 0.28;
+      nom.coatPanels.fr.rotation.x = 0.28;
+      nom.coatPanels.bl.rotation.x = 0.48;
+      nom.coatPanels.br.rotation.x = 0.48;
 
       nom.handleL.visible = true;
       nom.handleR.visible = true;
       this._state.nomadSpeed = this._state.leviathanSpeed;
-      this._updateNomadCloth(dt, this._state.leviathanSpeed + 8, 0, 2.0);
+      this._updateNomadCloth(dt, this._state.leviathanSpeed + 12, 0, 1.4);
     } else if (st === LeviathanState.RIDING) {
       this._state.driftStepActive = false;
 
-      // Lock Nomad securely centered on the dorsal ridge anchor
+      // Lock Nomad root strictly to the exact 1.11R curved carapace surface anchor (centered crest -> outer flank counterweight)
       this._leviathan.getRiderAnchorTransform(this._vAnchorPos, this._qAnchor);
       this._nomadPos.copy(this._vAnchorPos);
       nom.root.position.copy(this._nomadPos);
@@ -1691,54 +1732,50 @@ export class LeviathanGymEngine {
       const diveDepth = this._state.leviathanDiveDepth;
       const submersion = this._state.sandSubmersion;
       const airborne = this._state.leviathanAirborneFactor;
-      const breachBoost = this._state.leviathanBreachBoost;
+      const carveFactor = this._state.leviathanCarveFactor;
+      const carveSigned = this._state.leviathanCarveSigned;
       // Inverse prying: D (+turn) pulls LEFT ScaleHook (pryLeft); A (-turn) pulls RIGHT ScaleHook (pryRight)
       const pullL = this._state.leviathanPryLeft;
       const pullR = this._state.leviathanPryRight;
       const diveBrace = Math.max(diveDepth, submersion);
 
-      // Heroic Apex Stance: automatic during Breach Surge apex OR holding [Q] while riding (not diving)
-      const wantsApex =
-        this._state.appMode === AppMode.PLAYING &&
-        diveBrace < 0.14 &&
-        (airborne > 0.28 || breachBoost > 0.42 || this._input.isDown('apexStance'));
-      const apexTarget = wantsApex ? 1.0 : 0.0;
-      const apexRate = wantsApex ? 5.6 : 4.6;
+      // Drive shared intensity factor from Power-Carve R-turn (keeps HUD mode tag & wind-roar audio synced)
+      const carveDisplayTarget = diveBrace < 0.18 ? carveFactor : 0.0;
+      const carveDisplayRate = carveDisplayTarget > this._state.apexStanceFactor ? 7.2 : 5.2;
       this._state.apexStanceFactor +=
-        (apexTarget - this._state.apexStanceFactor) * (1 - Math.exp(-apexRate * dt));
-      const apex = this._state.apexStanceFactor;
+        (carveDisplayTarget - this._state.apexStanceFactor) *
+        (1 - Math.exp(-carveDisplayRate * dt));
 
-      // Pelvis height: crouched athletic brace on normal/dive -> tall commanding upright stance in Apex Stance!
-      const duneFlex = Math.sin(this._state.elapsedTime * 5.0) * 0.025 * (1 - diveBrace * 0.6);
+      // Athletic crouched brace: lowers slightly into the steep flank counterweight suspension (zero backward tilt!)
+      const duneFlex = Math.sin(this._state.elapsedTime * 5.0) * 0.022 * (1 - diveBrace * 0.6);
       const pelvisY = THREE.MathUtils.clamp(
-        0.79 - diveBrace * 0.28 - surge * 0.03 + apex * 0.11 + duneFlex,
+        0.78 - diveBrace * 0.28 - surge * 0.03 - carveFactor * 0.07 + duneFlex,
         0.48,
-        0.88
+        0.84
       );
-      const hipShiftX = -turn * 0.065; // subtle athletic weight shift into the carve without sliding feet!
-      const hipShiftZ = diveBrace * 0.08 - apex * 0.04;
+      const hipShiftX = -turn * 0.04;
+      const hipShiftZ = diveBrace * 0.08 + carveFactor * 0.04;
 
       nom.torsoGroup.position.set(hipShiftX, pelvisY, hipShiftZ);
-      // Forward crouched brace (-X) -> defiant slightly-back open-chest heroic lean (+X) in Apex Stance!
-      // Twist torso smoothly when hauling back on the inverse ScaleHook
+      // Forward wind-cutting brace + strong outward lateral counterweight roll along the steep carving flank!
       const torsoPitch =
-        -0.22 - surge * 0.09 - diveBrace * 0.46 + apex * 0.34 + airborne * 0.08;
-      const torsoYaw = (pullL - pullR) * 0.26 - apex * 0.16;
-      const torsoRoll = -turn * 0.24 * (1 - apex * 0.35);
+        -0.22 - surge * 0.08 - diveBrace * 0.46 - carveFactor * 0.14 + airborne * 0.06;
+      const torsoYaw = (pullL - pullR) * 0.28;
+      // In bodyGroup (rotated PI), +Z roll leans outward toward -X (Leviathan Left = outer flank on D/+carveSigned)
+      const torsoRoll = carveSigned * 0.24 - turn * 0.08;
       nom.torsoGroup.rotation.set(torsoPitch, torsoYaw, torsoRoll);
       nom.contactShadow.visible = false;
 
-      // === EXACT SURFACE-CONFORMING 2-BONE LEG IK ON CURVED DORSAL CARAPACE ===
+      // === EXACT SURFACE-CONFORMING 2-BONE LEG IK ON CURVED CARAPACE (CENTER CREST TO 42° OUTER FLANK) ===
       nom.root.updateMatrixWorld(true);
       this._mInvBody.copy(nom.bodyGroup.matrixWorld).invert();
       this._qInvBody.setFromRotationMatrix(this._mInvBody);
 
-      // Compute exact boot targets planted on curved carapace straddling the central dorsal ridge
-      // Zero sideways ice-skating: boots stay planted near ridge while uphill/downhill armor slope drives knee IK!
-      const ringRollDelta = this._state.leviathanRiderRoll * 0.9; // relative ring tilt vs rider perch
-      const stanceHalfAng = 0.046 + apex * 0.018 + Math.abs(turn) * 0.014;
-      const latL = -ringRollDelta * 0.55 + stanceHalfAng;
-      const latR = -ringRollDelta * 0.55 - stanceHalfAng;
+      // Center boot sampling strictly around the exact ring-surface saddle angle (0° crest -> ±39° outer flank)
+      const saddleCenterAng = THREE.MathUtils.clamp(this._state.leviathanRiderRoll, -0.75, 0.75);
+      const stanceHalfAng = 0.048 + carveFactor * 0.014 + Math.abs(turn) * 0.008;
+      const latL = saddleCenterAng + stanceHalfAng;
+      const latR = saddleCenterAng - stanceHalfAng;
 
       const hipLX = hipShiftX - 0.125;
       const hipRX = hipShiftX + 0.125;
@@ -1758,7 +1795,7 @@ export class LeviathanGymEngine {
           this._vFootRWorld,
           this._vNormRWorld
         );
-        // Lift contact point by exact steel boot sole half-thickness so soles sit flush on chitin
+        // Lift contact point by exact steel boot sole half-thickness so soles stay locked flush on chitin
         this._vFootLWorld.addScaledVector(this._vNormLWorld, 0.032);
         this._vFootRWorld.addScaledVector(this._vNormRWorld, 0.032);
 
@@ -1767,14 +1804,14 @@ export class LeviathanGymEngine {
         this._vNormLWorld.applyQuaternion(this._qInvBody).normalize();
         this._vNormRWorld.applyQuaternion(this._qInvBody).normalize();
 
-        // Athletic fore-aft staggered footing (tighter/wider grounded surf stance -> heroic open stance in Apex)
-        const staggerZ = 0.11 - apex * 0.04;
-        const footLX = THREE.MathUtils.clamp(this._vFootLWorld.x, -0.44, -0.14);
-        const footLY = THREE.MathUtils.clamp(this._vFootLWorld.y, -0.18, pelvisY - 0.28);
+        // Athletic staggered footing braced tight against the steep flank during Power-Carve R-turns (zero air gap!)
+        const staggerZ = 0.11 + carveFactor * 0.04;
+        const footLX = THREE.MathUtils.clamp(this._vFootLWorld.x, -0.58, 0.06);
+        const footLY = THREE.MathUtils.clamp(this._vFootLWorld.y, -0.32, pelvisY - 0.16);
         const footLZ = staggerZ;
 
-        const footRX = THREE.MathUtils.clamp(this._vFootRWorld.x, 0.14, 0.44);
-        const footRY = THREE.MathUtils.clamp(this._vFootRWorld.y, -0.18, pelvisY - 0.28);
+        const footRX = THREE.MathUtils.clamp(this._vFootRWorld.x, -0.06, 0.58);
+        const footRY = THREE.MathUtils.clamp(this._vFootRWorld.y, -0.32, pelvisY - 0.16);
         const footRZ = -staggerZ;
 
         solveTwoBoneLegIK(hipLX, pelvisY, hipShiftZ, footLX, footLY, footLZ, 0.44, 0.45, this._ikOutL);
@@ -1782,8 +1819,8 @@ export class LeviathanGymEngine {
 
         nom.legL.rotation.set(this._ikOutL.hipPitch, 0, this._ikOutL.hipRoll);
         nom.kneeL.rotation.set(this._ikOutL.kneePitch, 0, 0);
-        const slopeRollL = Math.atan2(-this._vNormLWorld.x, Math.max(0.25, this._vNormLWorld.y));
-        const slopePitchL = Math.atan2(this._vNormLWorld.z, Math.max(0.25, this._vNormLWorld.y));
+        const slopeRollL = Math.atan2(-this._vNormLWorld.x, Math.max(0.2, this._vNormLWorld.y));
+        const slopePitchL = Math.atan2(this._vNormLWorld.z, Math.max(0.2, this._vNormLWorld.y));
         nom.ankleL.rotation.set(
           -(this._ikOutL.hipPitch + this._ikOutL.kneePitch) + slopePitchL,
           0,
@@ -1792,8 +1829,8 @@ export class LeviathanGymEngine {
 
         nom.legR.rotation.set(this._ikOutR.hipPitch, 0, this._ikOutR.hipRoll);
         nom.kneeR.rotation.set(this._ikOutR.kneePitch, 0, 0);
-        const slopeRollR = Math.atan2(-this._vNormRWorld.x, Math.max(0.25, this._vNormRWorld.y));
-        const slopePitchR = Math.atan2(this._vNormRWorld.z, Math.max(0.25, this._vNormRWorld.y));
+        const slopeRollR = Math.atan2(-this._vNormRWorld.x, Math.max(0.2, this._vNormRWorld.y));
+        const slopePitchR = Math.atan2(this._vNormRWorld.z, Math.max(0.2, this._vNormRWorld.y));
         nom.ankleR.rotation.set(
           -(this._ikOutR.hipPitch + this._ikOutR.kneePitch) + slopePitchR,
           0,
@@ -1801,26 +1838,24 @@ export class LeviathanGymEngine {
         );
       }
 
-      // Arms gripping twin taut ScaleHook handles:
-      // - Normal: forward grip (+X rot) -> hauling BACK visibly on the active INVERSE ScaleHook (pullL on D, pullR on A)
-      // - Deep dive: tucked low close to chest
-      // - Apex Stance: wide heroic open chest leaning back against taut downward-braced twin ScaleHooks
+      // Arms gripping twin taut ScaleHook handles: hauling back hard against centrifugal force during Power-Carve R-turns!
       const brace = diveBrace * 0.42;
-      const baseArmLX = 1.06 - pullL * 0.54 - brace + apex * 0.04;
-      const baseElbowLX = 0.34 + pullL * 0.72 + brace * 0.85 + apex * 0.24;
-      const baseArmRX = 1.06 - pullR * 0.54 - brace - apex * 0.22;
-      const baseElbowRX = 0.34 + pullR * 0.72 + brace * 0.85 + apex * 0.48;
+      const carveReach = carveFactor * 0.24;
+      const baseArmLX = 1.06 - pullL * 0.48 - brace + carveReach;
+      const baseElbowLX = 0.34 + pullL * 0.68 + brace * 0.85 - carveFactor * 0.14;
+      const baseArmRX = 1.06 - pullR * 0.48 - brace + carveReach;
+      const baseElbowRX = 0.34 + pullR * 0.68 + brace * 0.85 - carveFactor * 0.14;
 
-      nom.armL.rotation.set(baseArmLX, 0.16 + pullL * 0.12, -0.2 - pullL * 0.18 - apex * 0.12);
+      nom.armL.rotation.set(baseArmLX, 0.16 + pullL * 0.12 - carveSigned * 0.18, -0.2 - pullL * 0.16);
       nom.elbowL.rotation.set(baseElbowLX, 0, 0);
-      nom.armR.rotation.set(baseArmRX, -0.16 - pullR * 0.12, 0.2 + pullR * 0.18 + apex * 0.1);
+      nom.armR.rotation.set(baseArmRX, -0.16 - pullR * 0.12 - carveSigned * 0.18, 0.2 + pullR * 0.16);
       nom.elbowR.rotation.set(baseElbowRX, 0, 0);
 
-      // Head looks forward along horizon, lifting proudly in Apex Stance
+      // Head tracks forward into the carve arc
       nom.headGroup.rotation.set(
-        0.08 + surge * 0.05 - diveBrace * 0.24 + apex * 0.18,
-        -turn * 0.18 + apex * 0.1,
-        turn * 0.12
+        0.08 + surge * 0.05 - diveBrace * 0.24 + carveFactor * 0.08,
+        -turn * 0.22 - carveSigned * 0.14,
+        -carveSigned * 0.16
       );
 
       // Split coat-tails billow aft cleanly in desert slipstream
@@ -2151,7 +2186,8 @@ export class LeviathanGymEngine {
 
   /**
    * Computes crisp over-the-shoulder riding camera pose directly from the smoothed follow
-   * anchor and exact zero-lag `_camYaw`/`_camPitch`, with subtle heroic low-angle shift in Apex Stance.
+   * anchor and exact zero-lag `_camYaw`/`_camPitch`, sweeping dramatically lower and laterally
+   * toward the carving outer flank during Power-Carve R-turns.
    * @param {THREE.Vector3} anchor
    * @param {number} dt
    */
@@ -2161,15 +2197,17 @@ export class LeviathanGymEngine {
     const turn = this._state.leviathanTurnInput;
     const airborne = this._state.leviathanAirborneFactor;
     const diveDepth = this._state.leviathanDiveDepth;
-    const apex = this._state.apexStanceFactor;
+    const carveFactor = this._state.leviathanCarveFactor;
+    const carveSigned = this._state.leviathanCarveSigned;
 
     const smoothK = 1 - Math.exp(-8.5 * dt);
     const targetDist =
-      5.2 + this._camZoomBias + surge * 0.8 + airborne * 1.65 - diveDepth * 0.5 - apex * 0.42;
+      5.2 + this._camZoomBias + surge * 0.78 + airborne * 1.65 - diveDepth * 0.5 - carveFactor * 0.28;
     const targetHeight =
-      2.26 + surge * 0.2 + airborne * 0.68 - diveDepth * 0.36 - apex * 0.34;
-    // Keep dorsal spine heroically centered during hard A/D carving (eliminates bottom-corner drift!)
-    const targetLat = 0.24 - turn * 0.46 + apex * 0.1;
+      2.24 + surge * 0.18 + airborne * 0.68 - diveDepth * 0.36 - carveFactor * 0.62;
+    // Sweep laterally toward the carving outer flank during Power-Carve R-turns so the sideways-suspended
+    // rider against the massive armored flank fills the frame dramatically amidst rushing golden sand!
+    const targetLat = 0.24 - turn * 0.44 - carveSigned * 1.48;
 
     this._camRideDist += (targetDist - this._camRideDist) * smoothK;
     this._camRideHeight += (targetHeight - this._camRideHeight) * smoothK;
@@ -2186,9 +2224,9 @@ export class LeviathanGymEngine {
     );
 
     this._vRideTarget.set(
-      anchor.x + fwd.x * (16.5 + airborne * 4.5) - cosY * (0.18 - turn * 0.42),
-      anchor.y + 1.24 + airborne * 1.15 - diveDepth * 0.48 + apex * 0.28,
-      anchor.z + fwd.z * (16.5 + airborne * 4.5) + sinY * (0.18 - turn * 0.42)
+      anchor.x + fwd.x * (16.0 + airborne * 4.5 - carveFactor * 2.0) - cosY * (0.18 - turn * 0.38 - carveSigned * 0.55),
+      anchor.y + 1.22 + airborne * 1.15 - diveDepth * 0.48 - carveFactor * 0.18,
+      anchor.z + fwd.z * (16.0 + airborne * 4.5 - carveFactor * 2.0) + sinY * (0.18 - turn * 0.38 - carveSigned * 0.55)
     );
   }
 
@@ -2220,10 +2258,11 @@ export class LeviathanGymEngine {
   }
 
   /**
-   * Crisp, non-jelly camera rig:
-   * - Direct ZERO-LAG native Pointer Lock mouse look (~38% calmer sensitivity `0.0016`)
-   * - High-omega critically damped follow anchor (`omega = 16..20`, ZERO rubbery wobble/overshoot)
-   * - Refined subtle riding banking roll (`1.5°–2.1°`, max `0.032 rad`)
+   * Crisp, non-jelly Shadow-of-the-Colossus scale camera rig:
+   * - Direct ZERO-LAG native Pointer Lock mouse look (`0.0016`)
+   * - High-omega critically damped follow anchor (`omega = 17..22`, ZERO rubbery wobble/overshoot)
+   * - Monumental low-angle dune framing + weighted low-frequency ground tremor during APPROACHING (<120m) & BREACHING
+   * - Dynamic Power-Carve R-turn sweep (3°-5° cinematic roll, 72°-76° FOV swell, weighted impact rumble)
    * - Smooth DISMOUNTING tracking keeping Nomad solidly framed throughout vault & sand landing
    * @param {number} dt
    */
@@ -2281,21 +2320,62 @@ export class LeviathanGymEngine {
     // Carry follow anchor cleanly with high-speed Nomad displacement, then tighten with crisp non-jelly spring!
     this._vTmp2.subVectors(this._nomadPos, this._prevNomadPos);
     this._prevNomadPos.copy(this._nomadPos);
-    if (st === LeviathanState.MOUNTING || st === LeviathanState.RIDING) {
-      const carry = st === LeviathanState.RIDING ? 0.96 : 0.92;
+    if (
+      st === LeviathanState.MOUNTING ||
+      st === LeviathanState.RIDING ||
+      st === LeviathanState.DISMOUNTING
+    ) {
+      const carry =
+        st === LeviathanState.RIDING
+          ? 0.96
+          : st === LeviathanState.DISMOUNTING
+          ? this._nomadGrounded
+            ? 0.88
+            : 0.96
+          : 0.95;
       this._camAnchorPos.addScaledVector(this._vTmp2, carry);
     }
-    const anchorOmega = st === LeviathanState.RIDING ? 20.0 : st === LeviathanState.DISMOUNTING ? 18.0 : 17.0;
+    const anchorOmega =
+      st === LeviathanState.RIDING ? 20.0 : st === LeviathanState.DISMOUNTING ? 22.0 : 18.0;
     this._stepSpringVec3(this._camAnchorPos, this._camAnchorVel, this._nomadPos, anchorOmega, dt);
+
+    // Distance-scaled monumental Colossus proximity blend (0 beyond 120m -> 1 inside approach & breach)
+    let colossusTarget = 0;
+    if (st === LeviathanState.BREACHING) {
+      colossusTarget = 1.0;
+    } else if (st === LeviathanState.APPROACHING) {
+      colossusTarget = Math.pow(
+        THREE.MathUtils.clamp((120.0 - this._state.approachDistance) / 105.0, 0, 1),
+        1.25
+      );
+    }
+    this._colossusCamBlend +=
+      (colossusTarget - this._colossusCamBlend) * (1 - Math.exp(-3.4 * dt));
 
     let targetFov = 54;
     let rideMicroRumble = 0;
+    let lowFreqTremor = 0;
     let footCadenceY = 0;
     let footCadenceX = 0;
     let directOrbit = true;
 
     if (this._mountCamHandoffTimer > 0) {
       this._mountCamHandoffTimer = Math.max(0, this._mountCamHandoffTimer - dt);
+    }
+    if (this._dismountCamHandoffTimer > 0) {
+      this._dismountCamHandoffTimer = Math.max(0, this._dismountCamHandoffTimer - dt);
+    }
+    if (st === LeviathanState.DISMOUNTING) {
+      this._dismountElapsed += dt;
+      // Hold vault framing while airborne, then smoothly ease into exact DORMANT follow offset upon landing
+      const targetDismountBlend = this._nomadGrounded ? 0.0 : 1.0;
+      const blendRate = this._nomadGrounded ? 2.2 : 5.0;
+      this._dismountBlend +=
+        (targetDismountBlend - this._dismountBlend) * (1 - Math.exp(-blendRate * dt));
+    } else if (this._dismountBlend > 0.001) {
+      // Smoothly finish any remaining blend across the DISMOUNTING -> DORMANT transition (zero snap!)
+      this._dismountBlend *= Math.exp(-3.5 * dt);
+      if (this._dismountBlend < 0.001) this._dismountBlend = 0;
     }
 
     if (st === LeviathanState.MOUNTING) {
@@ -2307,8 +2387,8 @@ export class LeviathanGymEngine {
       let yawDiff = levBackYaw - this._camYaw;
       while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
       while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
-      this._camYaw += yawDiff * (1 - Math.exp(-6.2 * dt));
-      this._camPitch += (0.15 - this._camPitch) * (1 - Math.exp(-5.5 * dt));
+      this._camYaw += yawDiff * (1 - Math.exp(-8.5 * dt));
+      this._camPitch += (0.14 - this._camPitch) * (1 - Math.exp(-7.5 * dt));
 
       this._vTmp.subVectors(this._vAnchorPos, this._nomadPos);
       const distToAnchor = this._vTmp.length();
@@ -2322,25 +2402,25 @@ export class LeviathanGymEngine {
         this._vRight.set(1, 0, 0);
       }
 
-      // Tight kinetic grapple action camera blending seamlessly into RIDING pose
+      // Low, aggressive flank-hugging diagonal whip-grapple camera blending straight into RIDING
       this._vMountCam
         .copy(this._camAnchorPos)
-        .addScaledVector(this._vTmp, -4.6)
-        .addScaledVector(this._vRight, this._mountSideSign * 1.55);
-      this._vMountCam.y = this._camAnchorPos.y + 1.95;
+        .addScaledVector(this._vTmp, -4.0)
+        .addScaledVector(this._vRight, this._mountSideSign * 1.45);
+      this._vMountCam.y = this._camAnchorPos.y + 1.52;
 
-      this._vMountTarget.lerpVectors(this._camAnchorPos, this._vAnchorPos, 0.42);
-      this._vMountTarget.y += 1.18;
+      this._vMountTarget.lerpVectors(this._camAnchorPos, this._vAnchorPos, 0.48);
+      this._vMountTarget.y += 1.08;
 
       this._computeRidingCameraPose(this._camAnchorPos, dt);
-      const handoffRaw = THREE.MathUtils.clamp((t - 0.5) / 0.5, 0, 1);
+      const handoffRaw = THREE.MathUtils.clamp((t - 0.42) / 0.58, 0, 1);
       const handoff = handoffRaw * handoffRaw * (3 - 2 * handoffRaw);
       this._vDesiredCam.lerpVectors(this._vMountCam, this._vRideCam, handoff);
       this._vDesiredTarget.lerpVectors(this._vMountTarget, this._vRideTarget, handoff);
 
       const kick = Math.sin(t * Math.PI);
-      targetFov = 58 + kick * 8.5 + handoff * 2.0;
-      rideMicroRumble = 0.016;
+      targetFov = 59 + kick * 10.5 + handoff * 2.0;
+      rideMicroRumble = 0.022;
     } else if (st === LeviathanState.RIDING) {
       // Smoothly finish spring handoff during the 0.42s after latch (zero snap when entering RIDING!)
       if (this._mountCamHandoffTimer > 0 && lookMag <= 0.2) {
@@ -2350,7 +2430,7 @@ export class LeviathanGymEngine {
       const airborne = this._state.leviathanAirborneFactor;
       const boost = this._state.leviathanBreachBoost;
       const diveDepth = this._state.leviathanDiveDepth;
-      const apex = this._state.apexStanceFactor;
+      const carveFactor = this._state.leviathanCarveFactor;
       const fwd = this._state.leviathanForward;
 
       if (this._orbitIdleTimer > 0.95) {
@@ -2358,32 +2438,72 @@ export class LeviathanGymEngine {
         let yawDiff = levBackYaw - this._camYaw;
         while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
         while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
-        this._camYaw += yawDiff * (1 - Math.exp(-3.6 * dt));
-        this._camPitch += (0.15 - this._camPitch) * (1 - Math.exp(-2.8 * dt));
+        const alignRate = 3.6 + carveFactor * 2.2;
+        this._camYaw += yawDiff * (1 - Math.exp(-alignRate * dt));
+        this._camPitch += (0.14 - this._camPitch) * (1 - Math.exp(-2.8 * dt));
       }
 
       this._computeRidingCameraPose(this._camAnchorPos, dt);
       this._vDesiredCam.copy(this._vRideCam);
       this._vDesiredTarget.copy(this._vRideTarget);
 
-      targetFov = 60 + surge * 5.8 + airborne * 10.0 + boost * 4.0 + apex * 3.0 - diveDepth * 3.2;
+      // Dynamic FOV swell up to 72°-76° during explosive Power-Carve R-turns & airborne breaches
+      targetFov = THREE.MathUtils.clamp(
+        60 + surge * 4.8 + carveFactor * 10.5 + airborne * 9.5 + boost * 3.5 - diveDepth * 3.0,
+        55,
+        76
+      );
 
-      // Calm steady cruising; weighted micro-rumble scales up with high-speed surge, deep dives, & impact trauma
+      // Weighted desert thunder rumble scaling smoothly with speed, dives, and Power-Carve R-turns
       const speedNorm = Math.min(1.35, this._state.leviathanSpeed / 38);
       rideMicroRumble =
         speedNorm * speedNorm * 0.018 * (1.0 - airborne * 0.7) +
         diveDepth * 0.032 +
-        surge * 0.012;
+        surge * 0.012 +
+        carveFactor * 0.036;
+      lowFreqTremor = carveFactor * 0.055;
     } else {
       // === ON-FOOT EXPLORATION, DISMOUNT TRACKING & MONUMENTAL COLOSSUS FRAMING ===
-      const isColossusMoment =
-        st === LeviathanState.APPROACHING || st === LeviathanState.BREACHING;
+      const colBlend = this._colossusCamBlend;
       const isDismounting = st === LeviathanState.DISMOUNTING;
+      const dBlend = this._dismountBlend;
 
-      const baseDist = isDismounting ? 5.2 : isColossusMoment ? 4.35 : 3.95;
+      // Smooth spring handoff out of RIDING on dismount launch (zero abrupt target snap)
+      if (isDismounting && this._dismountCamHandoffTimer > 0 && lookMag <= 0.2) {
+        directOrbit = false;
+      }
+
+      // Gently orbit yaw behind the Nomad to frame the Leviathan diving away into its sand crater
+      // in the background WITHOUT ever pulling the camera lookAt target off the rider!
+      if (isDismounting && this._orbitIdleTimer > 0.35) {
+        const refX = this._hasDismountCrater
+          ? this._dismountCraterPos.x
+          : this._state.leviathanHeadPosition.x;
+        const refZ = this._hasDismountCrater
+          ? this._dismountCraterPos.z
+          : this._state.leviathanHeadPosition.z;
+        const toLevX = refX - this._nomadPos.x;
+        const toLevZ = refZ - this._nomadPos.z;
+        const toLevDist = Math.hypot(toLevX, toLevZ);
+        if (toLevDist > 4.0) {
+          const desiredYaw = Math.atan2(-toLevX, -toLevZ);
+          let yawDiff = desiredYaw - this._camYaw;
+          while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+          while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+          const yawGuideRate = this._nomadGrounded ? 1.5 * dBlend : 2.8;
+          if (yawGuideRate > 0.05) {
+            this._camYaw += yawDiff * (1 - Math.exp(-yawGuideRate * dt));
+          }
+        }
+        const desiredPitch = 0.08 + dBlend * 0.06;
+        this._camPitch += (desiredPitch - this._camPitch) * (1 - Math.exp(-2.6 * dt));
+      }
+
+      // Monumental Colossus scale: smoothly pull slightly wider and lower toward the dunes as the titan closes within 120m or breaches
+      const baseDist = 3.95 + colBlend * 0.65 + dBlend * 1.15;
       const dist = THREE.MathUtils.clamp(baseDist + this._camZoomBias, 3.0, 6.8);
 
-      const targetLat = isDismounting ? 0.36 : 0.72;
+      const targetLat = 0.72 + colBlend * 0.14 - dBlend * 0.24;
       this._camLateralOffset += (targetLat - this._camLateralOffset) * (1 - Math.exp(-7.5 * dt));
 
       const sinY = Math.sin(this._camYaw);
@@ -2391,7 +2511,7 @@ export class LeviathanGymEngine {
       const cosP = Math.cos(this._camPitch);
       const sinP = Math.sin(this._camPitch);
 
-      const shoulderH = isDismounting ? 1.62 : isColossusMoment ? 1.24 : 1.56;
+      const shoulderH = 1.56 - colBlend * 0.5 + dBlend * 0.08;
 
       // Subtle grounded cadence bob (kept crisp, never sloppy)
       const hSpeed = this._state.nomadSpeed;
@@ -2413,48 +2533,44 @@ export class LeviathanGymEngine {
         this._camAnchorPos.z + cosY * cosP * dist + rightZ * lat
       );
 
-      if (isDismounting) {
-        // Lock tightly onto Nomad's vault & landing arc so Nomad NEVER goes off-screen!
-        // Subtle 0.12 glimpse toward the diving Leviathan ahead keeps spatial context cleanly.
-        this._vDesiredTarget.set(
-          this._camAnchorPos.x + rightX * (lat * 0.4),
-          this._camAnchorPos.y + 1.05,
-          this._camAnchorPos.z + rightZ * (lat * 0.4)
-        );
-        this._vTmp.copy(this._state.leviathanHeadPosition);
-        const minHeadY = this._state.getSandHeight(this._vTmp.x, this._vTmp.z) - 1.5;
-        if (this._vTmp.y < minHeadY) this._vTmp.y = minHeadY;
-        this._vDesiredTarget.lerp(this._vTmp, 0.11);
-        targetFov = 58;
-      } else {
-        this._vDesiredTarget.set(
-          this._camAnchorPos.x - sinY * 2.4 + rightX * (lat * 0.68),
-          this._camAnchorPos.y + 1.22 - sinP * 1.15 + footCadenceY * 0.4,
-          this._camAnchorPos.z - cosY * 2.4 + rightZ * (lat * 0.68)
-        );
+      // Continuously lock target onto the Nomad throughout vault, landing, and DORMANT transition
+      const lookAhead = 2.4 - dBlend * 0.9;
+      const targetLatWeight = 0.68 - dBlend * 0.18;
+      const targetYOffset = 1.22 + colBlend * 0.22 - dBlend * 0.08;
+      const pitchDrop = sinP * (1.15 * (1 - dBlend * 0.55));
+      this._vDesiredTarget.set(
+        this._camAnchorPos.x - sinY * lookAhead + rightX * (lat * targetLatWeight),
+        this._camAnchorPos.y + targetYOffset - pitchDrop + footCadenceY * 0.4,
+        this._camAnchorPos.z - cosY * lookAhead + rightZ * (lat * targetLatWeight)
+      );
 
-        if (st === LeviathanState.BREACHING) {
-          this._vTmp.copy(this._state.leviathanHeadPosition);
-          const bias = this._orbitIdleTimer > 0.4 ? 0.22 : 0.08;
-          this._vDesiredTarget.lerp(this._vTmp, bias);
-          targetFov = 60;
-        } else if (st === LeviathanState.APPROACHING) {
-          this._vTmp.copy(this._state.wakePosition);
-          this._vTmp.y += 2.5;
-          const bias = this._orbitIdleTimer > 0.4 ? 0.16 : 0.06;
-          this._vDesiredTarget.lerp(this._vTmp, bias);
-          targetFov = 57;
-        } else {
-          const sprintNorm = THREE.MathUtils.clamp((hSpeed - 6.5) / 7.0, 0, 1);
-          targetFov = 54 + sprintNorm * 4.2;
-        }
+      if (st === LeviathanState.BREACHING) {
+        this._vTmp.copy(this._state.leviathanHeadPosition);
+        const bias = this._orbitIdleTimer > 0.4 ? 0.24 : 0.08;
+        this._vDesiredTarget.lerp(this._vTmp, bias);
+        targetFov = 62;
+        lowFreqTremor = 0.15;
+      } else if (st === LeviathanState.APPROACHING) {
+        this._vTmp.copy(this._state.wakePosition);
+        this._vTmp.y += 3.5;
+        const bias = this._orbitIdleTimer > 0.4 ? 0.16 : 0.06;
+        this._vDesiredTarget.lerp(this._vTmp, bias);
+        targetFov = 54 + colBlend * 6.0;
+        lowFreqTremor = colBlend * 0.11;
+      } else {
+        const sprintNorm = THREE.MathUtils.clamp((hSpeed - 6.5) / 7.0, 0, 1);
+        targetFov = 54 + sprintNorm * 4.2 + dBlend * 4.0;
       }
     }
 
-    // Prevent camera from clipping below sand dunes
+    // Prevent camera from clipping below sand dunes (allow low monumental dune vantage during Colossus approach/breach)
     const camGround = this._state.getSandHeight(this._vDesiredCam.x, this._vDesiredCam.z);
     const minClearance =
-      st === LeviathanState.RIDING && this._state.leviathanDiveDepth > 0.2 ? 0.65 : 1.05;
+      st === LeviathanState.RIDING && this._state.leviathanDiveDepth > 0.2
+        ? 0.65
+        : this._colossusCamBlend > 0.2
+        ? 1.05 - this._colossusCamBlend * 0.27
+        : 1.05;
     if (this._vDesiredCam.y < camGround + minClearance) {
       this._vDesiredCam.y = camGround + minClearance;
     }
@@ -2466,9 +2582,16 @@ export class LeviathanGymEngine {
       this._camPosVel.set(0, 0, 0);
       this._camTargetVel.set(0, 0, 0);
     } else {
-      // Smooth high-omega critically damped handoff during MOUNTING grapple
-      this._stepSpringVec3(this._camPos, this._camPosVel, this._vDesiredCam, 15.5, dt);
-      this._stepSpringVec3(this._camTarget, this._camTargetVel, this._vDesiredTarget, 18.0, dt);
+      // Carry spring camera cleanly along rapid dismount vault so handoff never falls behind the Nomad
+      if (st === LeviathanState.DISMOUNTING) {
+        this._camPos.addScaledVector(this._vTmp2, 0.94);
+        this._camTarget.addScaledVector(this._vTmp2, 0.94);
+      }
+      // Smooth high-omega critically damped handoff during MOUNTING grapple & DISMOUNT launch
+      const posOmega = st === LeviathanState.DISMOUNTING ? 18.0 : 17.5;
+      const tgtOmega = st === LeviathanState.DISMOUNTING ? 22.0 : 20.0;
+      this._stepSpringVec3(this._camPos, this._camPosVel, this._vDesiredCam, posOmega, dt);
+      this._stepSpringVec3(this._camTarget, this._camTargetVel, this._vDesiredTarget, tgtOmega, dt);
     }
 
     if (Math.abs(targetFov - this._camFov) > 0.05) {
@@ -2477,16 +2600,21 @@ export class LeviathanGymEngine {
       this._camera.updateProjectionMatrix();
     }
 
-    // Refined subtle banking roll capped to ~1.8° (0.032 rad) while carving
+    // Dynamic cinematic banking roll: ~1.8° on normal turns -> 3°-5° (up to ~0.082 rad) during Power-Carve R-turns
     const targetCamRoll =
-      st === LeviathanState.RIDING ? -this._state.leviathanTurnInput * 0.032 : 0;
-    this._camRoll += (targetCamRoll - this._camRoll) * (1 - Math.exp(-6.5 * dt));
+      st === LeviathanState.RIDING
+        ? -this._state.leviathanTurnInput * 0.03 - this._state.leviathanCarveSigned * 0.052
+        : 0;
+    this._camRoll += (targetCamRoll - this._camRoll) * (1 - Math.exp(-6.8 * dt));
 
     this._trauma = Math.max(0, this._trauma - dt * 1.45);
     const shake = this._trauma * this._trauma;
     const t = this._state.elapsedTime * 34.0;
-    const shakeX = Math.sin(t * 1.13) * (shake * 0.72 + rideMicroRumble);
-    const shakeY = Math.cos(t * 1.47) * (shake * 0.58 + rideMicroRumble * 0.8);
+    const lowT = this._state.elapsedTime;
+    const tremorX = lowFreqTremor > 0.001 ? Math.sin(lowT * 7.6) * lowFreqTremor * 0.65 : 0;
+    const tremorY = lowFreqTremor > 0.001 ? Math.cos(lowT * 11.2) * lowFreqTremor : 0;
+    const shakeX = Math.sin(t * 1.13) * (shake * 0.72 + rideMicroRumble) + tremorX;
+    const shakeY = Math.cos(t * 1.47) * (shake * 0.58 + rideMicroRumble * 0.8) + tremorY;
 
     this._camera.position.set(
       this._camPos.x + shakeX,
@@ -2716,6 +2844,7 @@ export class LeviathanGymEngine {
     this._controlInput.diveHeld = isPlaying && isRiding && this._input.isDown('jump');
     this._controlInput.diveTapped =
       isPlaying && isRiding && this._input.consumeJustPressed('jump');
+    this._controlInput.powerCarve = isPlaying && isRiding && this._input.isDown('apexStance');
 
     if (simDt > 0) {
       this._leviathan.update(simDt, this._controlInput);

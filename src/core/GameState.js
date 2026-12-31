@@ -91,7 +91,9 @@ export class GameState {
     this.leviathanDiveDepth = 0; // 0 surface -> 1 deeply submerged during active dive
     this.leviathanAirborneFactor = 0; // 0 surface -> 1 peak airborne porpoise breach
     this.leviathanBreachBoost = 0; // 0..1 temporary speed burst after re-entry slam
-    this.leviathanRiderRoll = 0; // current dorsal roll angle in radians
+    this.leviathanRiderRoll = 0; // current dorsal lateral saddle angle in radians
+    this.leviathanCarveFactor = 0; // 0..1 active Power-Carve R-turn intensity
+    this.leviathanCarveSigned = 0; // -1..+1 signed Power-Carve (+ = right turn / left outer flank)
 
     // Subterranean wake bulge descriptor (consumed by SandFloor without coupling)
     this.wakeActive = false;

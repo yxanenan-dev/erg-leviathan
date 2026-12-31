@@ -226,7 +226,7 @@ export default function App() {
             className="font-mono-erg text-xs tracking-[0.04em] text-[#f6ead7]/85"
             style={{ textShadow: '0 1px 6px rgba(12, 8, 5, 0.85)' }}
           >
-            WASD Move · Mouse Look · C Drift-Step · Space Jump / Dive · E Pulse Stake · F ScaleHooks · Q Apex · Shift Surge · P Pause
+            WASD Move · Mouse Look · C Drift-Step · Space Jump / Dive · E Pulse Stake · F ScaleHooks · Q Power-Carve · Shift Surge · P Pause
           </div>
         </section>
       )}
@@ -260,7 +260,7 @@ export default function App() {
                     data-testid="hud-mode-tag"
                     className="font-mono-erg text-[10px] font-semibold tracking-[0.1em] uppercase text-[#f7c874]"
                   >
-                    APEX
+                    CARVE
                   </span>
                 )}
                 <span
