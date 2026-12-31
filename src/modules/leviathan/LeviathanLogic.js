@@ -1,21 +1,21 @@
-import { LeviathanState } from '../../core/GameState.js';
+import { LeviathanState, LEVIATHAN_SEGMENT_COUNT } from '../../core/GameState.js';
 
-export const SEGMENT_COUNT = 48;
-export const SEGMENT_SPACING = 2.25; // 47 * 2.25 = 105.75m total length
-export const HEAD_RADIUS = 5.4; // ~10.8m diameter
-export const MOUNT_RANGE = 35.0; // meters from Leviathan flank
+export const SEGMENT_COUNT = LEVIATHAN_SEGMENT_COUNT; // 54 overlapping armored rings
+export const SEGMENT_SPACING = 3.75; // 53 * 3.75 = 198.75m total colossus length
+export const HEAD_RADIUS = 9.4; // ~18.8m head / ~19.55m core shoulder diameter
+export const MOUNT_RANGE = 50.0; // meters from Colossus flank
 export const APPROACH_START_DIST = 250.0; // meters
-export const RIDER_SEGMENT_INDEX = 7; // perched behind head crown on broad dorsal ridge
+export const RIDER_SEGMENT_INDEX = 7; // base dorsal saddle reference behind anterior crown
 
-export const BASE_CRUISE_SPEED = 16.5;
-export const DEFAULT_RIDE_SPEED = 22.0;
+export const BASE_CRUISE_SPEED = 18.0;
+export const DEFAULT_RIDE_SPEED = 24.0;
 export const MIN_RIDE_SPEED = 11.0;
-export const MAX_RIDE_SPEED = 35.0;
+export const MAX_RIDE_SPEED = 36.0;
 export const BREACH_BOOST_SPEED = 51.0;
 
 /**
  * Computes anatomical radius (in meters) for segment i of total.
- * Tapered anterior armored crown leading into broad muscular shoulders and tapering tail.
+ * Tapered anterior armored crown leading into colossal muscular shoulders (~19.55m dia) and sleek tapering tail.
  * @param {number} index
  * @param {number} [total]
  * @returns {number}
@@ -23,13 +23,13 @@ export const BREACH_BOOST_SPEED = 51.0;
 export function computeSegmentRadius(index, total = SEGMENT_COUNT) {
   const t = index / Math.max(1, total - 1);
   // Continuous C1-smooth anterior-to-tail profile:
-  // sculpted anterior crown (0.78R) swelling smoothly to broad muscular shoulders (1.04R at seg ~5)
-  // then tapering organically with zero terminal slope kink down to a sleek 0.42m tail tip.
+  // sculpted anterior crown (0.78R) swelling smoothly to colossal shoulders (1.04R)
+  // then tapering organically with zero terminal slope kink down to a sleek 0.48m tail tip.
   const crownSwell = t < 0.12 ? 0.78 + 0.26 * (0.5 - 0.5 * Math.cos((t / 0.12) * Math.PI)) : 1.04;
   const tailT = Math.max(0, (t - 0.12) / 0.88);
   const tailFrac = Math.pow(tailT, 1.32);
   const smoothTail = 1.0 - tailFrac * tailFrac * (3.0 - 2.0 * tailFrac);
-  const bodyProfile = 0.42 + (HEAD_RADIUS * 1.04 - 0.42) * smoothTail;
+  const bodyProfile = 0.48 + (HEAD_RADIUS * 1.04 - 0.48) * smoothTail;
   return t < 0.12 ? HEAD_RADIUS * crownSwell : bodyProfile;
 }
 
@@ -77,7 +77,7 @@ export function resolveMesaDeflection(head, headYaw, obstacles, dt, out) {
   const fwdX = Math.sin(headYaw);
   const fwdZ = Math.cos(headYaw);
   const bodyClear = head.radius * 0.92;
-  const softMargin = 28.0;
+  const softMargin = 38.0;
 
   for (let i = 0; i < obstacles.length; i++) {
     const obs = obstacles[i];
@@ -193,11 +193,12 @@ export function solveSpineChain(
   const count = nodes.length;
   if (count === 0) return;
 
-  // Dramatic 22°-28° (0.38-0.49 rad) banked torso roll during Power-Carve R-turns, calm 14°-18° on normal turns
-  const rollGain = 0.56 + carveFactor * 0.24;
-  const maxRoll = 0.34 + carveFactor * 0.15; // caps cleanly at ~28.1° (0.49 rad) at full R-turn
+  // STABILIZED COLOSSUS ROLL (4°-7° max): keep the 19.5m-wide armored torso nearly upright
+  // so its towering curved side flank acts as a giant vertical wall during long-tether R-turn suspension!
+  const rollGain = 0.14 + carveFactor * 0.04;
+  const maxRoll = 0.078 + carveFactor * 0.042; // 4.5° normal -> 6.9° max R-turn (strictly inside 4°-7°!)
   const targetHeadRoll = Math.max(-maxRoll, Math.min(maxRoll, -headYawRate * rollGain));
-  const rollBlend = 1 - Math.exp(-(6.8 + carveFactor * 4.2) * dt);
+  const rollBlend = 1 - Math.exp(-(7.5 + carveFactor * 3.5) * dt);
   nodes[0].roll += (targetHeadRoll - nodes[0].roll) * rollBlend;
 
   const isSurfaceMode =
@@ -209,17 +210,17 @@ export function solveSpineChain(
   const isRidingPorpoise = state === LeviathanState.RIDING && divePhase === 'BREACHING';
   const isRidingSubmerge = state === LeviathanState.RIDING && divePhase === 'DIVING';
 
-  // Head sand contact check & relative head elevation for unbroken anterior-16 diving/breach arch
+  // Head sand contact check & relative head elevation for unbroken anterior-18 diving/breach arch
   const headGround = getSandHeight(nodes[0].x, nodes[0].z);
   const headRelY = nodes[0].y - headGround;
   nodes[0].sandContact =
     headRelY < nodes[0].radius * 1.08 && headRelY > -nodes[0].radius * 1.5 ? 1 : 0;
 
   const waveSpeed = 3.2 + speed * 0.14;
-  const waveAmp = isSurfaceMode ? 0.036 + carveFactor * 0.022 : isInitialBreach ? 0.015 : 0.01;
-  const rollPropagate = 1 - Math.exp(-(9.5 + carveFactor * 3.5) * dt);
+  const waveAmp = isSurfaceMode ? 0.036 + carveFactor * 0.03 : isInitialBreach ? 0.015 : 0.01;
+  const rollPropagate = 1 - Math.exp(-(10.5 + carveFactor * 3.5) * dt);
   const hasObstacles = Boolean(obstacles && obstacles.length > 0);
-  const undulateSpeed = 2.6 + speed * 0.075;
+  const undulateSpeed = 2.4 + speed * 0.068;
   const anteriorSpan = 18;
   const whipSign = headYawRate > 0.01 ? -1 : headYawRate < -0.01 ? 1 : 0;
 
@@ -244,13 +245,13 @@ export function solveSpineChain(
     dy *= invDist;
     dz *= invDist;
 
-    // Serpentine slither + sweeping S-curve whip propagation along all 48 rings during Power-Carve R-turns
+    // Serpentine slither + dramatic S-curve whip wave traveling cleanly down all 54 rings during Power-Carve R-turns
     const uBody = i / count;
-    const slither = Math.sin(elapsedTime * waveSpeed - i * 0.36) * waveAmp * uBody;
+    const slither = Math.sin(elapsedTime * waveSpeed - i * 0.34) * waveAmp * uBody;
     const whipCurve =
       isSurfaceMode && carveFactor > 0.02
-        ? (Math.sin(uBody * Math.PI * 1.65 - elapsedTime * 4.4) * 0.034 +
-            whipSign * Math.sin(uBody * Math.PI) * 0.028) *
+        ? (Math.sin(uBody * Math.PI * 2.1 - elapsedTime * 5.2) * 0.052 +
+            whipSign * Math.sin(uBody * Math.PI) * 0.044) *
           carveFactor
         : 0;
     const lateralOffset = (slither + whipCurve) * spacing;
@@ -279,7 +280,7 @@ export function solveSpineChain(
     }
 
     const sandY = getSandHeight(nx, nz);
-    const cruiseRelY = -curr.radius * 0.06;
+    const cruiseRelY = -curr.radius * 0.12;
 
     if (isRidingPorpoise) {
       // Unbroken C2-smooth parabolic arch along anterior rings during eruption AND re-entry recovery
@@ -291,15 +292,15 @@ export function solveSpineChain(
         const bridgeY = sandY + bridgeRelY;
         if (breachSettleBlend < 0.34) {
           if (ny < bridgeY - 0.12) {
-            const liftRate = 8.4 + arch * 6.2;
+            const liftRate = 8.8 + arch * 6.6;
             ny += (bridgeY - ny) * (1 - Math.exp(-liftRate * dt));
           }
-          const minAscentY = sandY + Math.min(headRelY, cruiseRelY) - 0.95;
+          const minAscentY = sandY + Math.min(headRelY, cruiseRelY) - 1.25;
           if (ny < minAscentY) ny = minAscentY;
         } else {
-          const recRate = 4.6 + breachSettleBlend * 4.6 + arch * 1.8;
+          const recRate = 4.8 + breachSettleBlend * 4.8 + arch * 1.9;
           ny += (bridgeY - ny) * (1 - Math.exp(-recRate * dt));
-          const minRecY = sandY + Math.min(headRelY, cruiseRelY) - 1.0;
+          const minRecY = sandY + Math.min(headRelY, cruiseRelY) - 1.3;
           if (ny < minRecY) ny = minRecY;
         }
       } else {
@@ -310,7 +311,7 @@ export function solveSpineChain(
           ny += (targetY - ny) * pullBlend;
         }
       }
-      const minSubY = sandY - 22.0;
+      const minSubY = sandY - 34.0;
       if (ny < minSubY) ny = minSubY;
     } else if (isSurfaceMode) {
       // Natural fluid dune undulation (45–55% submerged): glides through soft crests like a whale in liquid sand
@@ -507,13 +508,13 @@ export class LeviathanStateMachine {
     this.breachStartX = 0;
     this.breachStartY = 0;
     this.breachStartZ = 0;
-    this.breachDuration = 3.1;
+    this.breachDuration = 3.45;
     this.breachCenterX = 0;
     this.breachCenterZ = 0;
 
     // Mounting / Riding
     this.mountProgress = 0;
-    this.mountDuration = 0.62;
+    this.mountDuration = 0.72;
     this.distanceToFlank = Infinity;
     this.closestFlankX = 0;
     this.closestFlankY = 0;
@@ -523,6 +524,7 @@ export class LeviathanStateMachine {
     this.pryRight = 0;
     this.carveFactor = 0; // 0..1 active Power-Carve R-turn intensity
     this.carveSigned = 0; // -1..+1 signed Power-Carve (+ = right turn / left outer flank)
+    this.straightLeanFactor = 0; // 0..1 straight-line [Q] taut cable lean-back blend
     this._carveActivePrev = false;
 
     // Active Riding Dune-Dive & Porpoise Breach state
@@ -532,8 +534,8 @@ export class LeviathanStateMachine {
     this.diveDepth = 0; // 0..1 smoothed submergence factor
     this.diveTimer = 0;
     this.porpoiseTimer = 0;
-    this.porpoiseDuration = 2.05;
-    this.porpoisePeak = 15.0;
+    this.porpoiseDuration = 2.25;
+    this.porpoisePeak = 24.0;
     this.porpoiseSlammed = false;
     this.airborneFactor = 0; // 0..1 height arc for VFX/camera
     this.sandSubmersion = 0; // 0..1 Nomad dorsal sand immersion (drives sand veil & low-pass audio muffle)
@@ -582,6 +584,7 @@ export class LeviathanStateMachine {
     this.pryRight = 0;
     this.carveFactor = 0;
     this.carveSigned = 0;
+    this.straightLeanFactor = 0;
     this._carveActivePrev = false;
     this.divePhase = 'NONE';
     this.diveCharge = 0;
@@ -597,7 +600,7 @@ export class LeviathanStateMachine {
     this._scrapeCooldown = 0;
     for (let i = 0; i < this.nodes.length; i++) {
       this.nodes[i].x = 0;
-      this.nodes[i].y = -40;
+      this.nodes[i].y = -50;
       this.nodes[i].z = -280 - i * SEGMENT_SPACING;
       this.nodes[i].roll = 0;
       this.nodes[i].sandContact = 0;
@@ -625,8 +628,8 @@ export class LeviathanStateMachine {
     this.stakeY = this.getSandHeight(this.stakeX, this.stakeZ);
     this.stakeActive = true;
 
-    // Approach from 250m ahead-oblique of the Nomad so the player sees the sand wake rushing in
-    const angleOffset = 0.24; // slight dramatic oblique angle (~14 deg)
+    // Approach from 250m ahead-oblique of the Nomad so the player sees the sand tsunami wake rushing in
+    const angleOffset = 0.22; // dramatic oblique angle (~12.6 deg)
     const cosA = Math.cos(angleOffset);
     const sinA = Math.sin(angleOffset);
     const spawnDirX = fx * cosA - fz * sinA;
@@ -639,14 +642,14 @@ export class LeviathanStateMachine {
     this.approachDirZ = -spawnDirZ;
     this.approachDistance = APPROACH_START_DIST;
 
-    // Park subterranean spine aligned behind the wake point
+    // Park subterranean spine deeply buried behind the wake point
     this.headYaw = Math.atan2(this.approachDirX, this.approachDirZ);
     for (let i = 0; i < this.nodes.length; i++) {
       const nx = this.wakeX - this.approachDirX * i * SEGMENT_SPACING;
       const nz = this.wakeZ - this.approachDirZ * i * SEGMENT_SPACING;
       this.nodes[i].x = nx;
       this.nodes[i].z = nz;
-      this.nodes[i].y = this.getSandHeight(nx, nz) - 18.0;
+      this.nodes[i].y = this.getSandHeight(nx, nz) - 24.0;
       this.nodes[i].roll = 0;
     }
 
@@ -665,7 +668,7 @@ export class LeviathanStateMachine {
   }
 
   /**
-   * Attempts to fire ScaleHooks and mount the Leviathan when within 35m of its flank.
+   * Attempts to fire ScaleHooks and mount the Leviathan when within MOUNT_RANGE (50m) of its flank.
    * @param {number} nomadX
    * @param {number} nomadY
    * @param {number} nomadZ
@@ -706,14 +709,18 @@ export class LeviathanStateMachine {
     const rightZ = -dirX;
     const sideSign = this.turnInput < -0.1 ? -1 : 1;
     const launch = {
-      vx: dirX * (this.speed * 0.52) + rightX * (13.5 * sideSign),
-      vy: 11.5,
-      vz: dirZ * (this.speed * 0.52) + rightZ * (13.5 * sideSign),
+      vx: dirX * (this.speed * 0.5) + rightX * (18.5 * sideSign),
+      vy: 14.5,
+      vz: dirZ * (this.speed * 0.5) + rightZ * (18.5 * sideSign),
     };
 
     this.mountProgress = 0;
     this.pryLeft = 0;
     this.pryRight = 0;
+    this.carveFactor = 0;
+    this.carveSigned = 0;
+    this.straightLeanFactor = 0;
+    this._carveActivePrev = false;
     this.divePhase = 'NONE';
     this.diveCharge = 0;
     this.diveDepth = 0;
@@ -723,10 +730,10 @@ export class LeviathanStateMachine {
 
     // Anchor head-first dive entry crater right ahead of current crown
     const head = this.nodes[0];
-    this.dismountCraterX = head.x + dirX * 5.0;
-    this.dismountCraterZ = head.z + dirZ * 5.0;
+    this.dismountCraterX = head.x + dirX * 8.0;
+    this.dismountCraterZ = head.z + dirZ * 8.0;
     this.dismountCraterY = this.getSandHeight(this.dismountCraterX, this.dismountCraterZ);
-    this.headPitch = -0.62;
+    this.headPitch = -0.68;
 
     this._setState(LeviathanState.DISMOUNTING);
     this.onEvent('leviathan:dismount', launch);
@@ -858,16 +865,16 @@ export class LeviathanStateMachine {
       }
       if (this.stateTime >= 2.2) {
         this.wakeActive = true;
-        this.wakeAmplitude = 8.2;
-        this.wakeRadius = 28.0;
-        this.speed = 44.0;
+        this.wakeAmplitude = 10.4;
+        this.wakeRadius = 34.0;
+        this.speed = 46.0;
         this._setState(LeviathanState.APPROACHING);
       }
       return;
     }
 
     if (this.state === LeviathanState.APPROACHING) {
-      // Keep stake thumping faster as the beast draws near
+      // Keep stake thumping faster as the colossus draws near
       this.thumpTimer -= dt;
       if (this.thumpTimer <= 0) {
         this.thumpTimer = this.thumpInterval * 0.85;
@@ -881,15 +888,15 @@ export class LeviathanStateMachine {
         });
       }
 
-      // Rush subterranean sand-wake toward a dramatic flanking breach point ~19m beside the PulseStake
-      // (choosing the flank side away from the Nomad so the emergence arc looms beside/over them with ZERO clipping!)
+      // Rush subterranean dune-tsunami wake toward a dramatic flanking breach point ~24m beside the PulseStake
+      // (choosing the flank side away from the Nomad so the 20m-wide colossus looms overhead with ZERO clipping!)
       const perpX = -this.approachDirZ;
       const perpZ = this.approachDirX;
       if (this.approachDistance > 80) {
         const nomDot = (nomadX - this.stakeX) * perpX + (nomadZ - this.stakeZ) * perpZ;
         this.breachSideSign = nomDot >= 0 ? -1 : 1;
       }
-      const clearanceOffset = 16.5 * this.breachSideSign;
+      const clearanceOffset = 24.0 * this.breachSideSign;
       const targetX = this.stakeX + perpX * clearanceOffset;
       const targetZ = this.stakeZ + perpZ * clearanceOffset;
 
@@ -898,7 +905,7 @@ export class LeviathanStateMachine {
       const dist = Math.hypot(toX, toZ);
       this.approachDistance = dist;
 
-      this.speed = 42.0 + (1 - Math.min(1, dist / APPROACH_START_DIST)) * 12.0;
+      this.speed = 44.0 + (1 - Math.min(1, dist / APPROACH_START_DIST)) * 12.0;
       if (dist > 0.1) {
         this.approachDirX = toX / dist;
         this.approachDirZ = toZ / dist;
@@ -908,14 +915,14 @@ export class LeviathanStateMachine {
       this.wakeZ += this.approachDirZ * this.speed * dt;
       this.wakeY = this.getSandHeight(this.wakeX, this.wakeZ);
       this.wakeActive = true;
-      this.wakeAmplitude = 8.6 + Math.sin(this.elapsedTime * 7.5) * 1.2;
-      this.wakeRadius = 28.0;
+      this.wakeAmplitude = 10.6 + Math.sin(this.elapsedTime * 7.2) * 1.4;
+      this.wakeRadius = 34.0;
 
       this.headYaw = Math.atan2(this.approachDirX, this.approachDirZ);
       const head = this.nodes[0];
       head.x = this.wakeX;
       head.z = this.wakeZ;
-      head.y = this.wakeY - 12.5;
+      head.y = this.wakeY - 19.5;
       solveSpineChain(
         this.nodes,
         SEGMENT_SPACING,
@@ -929,17 +936,16 @@ export class LeviathanStateMachine {
         0
       );
 
-      // Trigger dramatic diagonal breach ~18–20m from the player & PulseStake!
-      if (dist <= 9.5) {
-        // Angle slightly diagonally past the PulseStake so the massive silhouette arcs across the vista cleanly
+      // Trigger dramatic colossal breach ~24–28m clear of the player & PulseStake!
+      if (dist <= 13.0) {
         this.headYaw += this.breachSideSign * 0.18;
         this.breachStartX = head.x;
-        this.breachStartY = this.wakeY - 7.5;
+        this.breachStartY = this.wakeY - 12.0;
         this.breachStartZ = head.z;
         this.breachCenterX = this.stakeX;
         this.breachCenterZ = this.stakeZ;
         this.stakeActive = false;
-        this.speed = 23.5;
+        this.speed = 28.0;
         this._setState(LeviathanState.BREACHING);
         this.onEvent('leviathan:breach', {
           position: { x: head.x, y: this.wakeY, z: head.z },
@@ -952,11 +958,11 @@ export class LeviathanStateMachine {
     if (this.state === LeviathanState.BREACHING) {
       const u = Math.min(1, this.stateTime / this.breachDuration);
 
-      // Smoothly ease speed from 23.5 m/s down to BASE_CRUISE_SPEED over dive-in settle
+      // Smoothly ease speed from 28 m/s down to BASE_CRUISE_SPEED over dive-in settle
       if (u > 0.6) {
         const speedT = (u - 0.6) / 0.4;
         const smoothT = speedT * speedT * (3 - 2 * speedT);
-        this.speed = 23.5 + (BASE_CRUISE_SPEED - 23.5) * smoothT;
+        this.speed = 28.0 + (BASE_CRUISE_SPEED - 28.0) * smoothT;
       }
 
       const dirX = Math.sin(this.headYaw);
@@ -967,35 +973,33 @@ export class LeviathanStateMachine {
       this._applyMesaDeflection(dt, obstacles);
 
       const groundY = this.getSandHeight(head.x, head.z);
-      const cruiseTargetY = groundY - head.radius * 0.06;
+      const cruiseTargetY = groundY - head.radius * 0.12;
 
-      // Two-phase C1-continuous breach trajectory (eliminates BREACHING -> CRUISING snap!):
-      // Phase 1 (0..0.68): Dramatic parabolic eruption (~17.5m crest) plunging nose-first into sand
-      // Phase 2 (0.68..1.0): Organic dune dive-in cushion (-1.6m splash) leveling smoothly into cruiseTargetY
+      // Two-phase C1-continuous Colossus breach trajectory (eliminates BREACHING -> CRUISING snap!):
+      // Phase 1 (0..0.68): Towering parabolic eruption (~28.5m crest) plunging nose-first into sand
+      // Phase 2 (0.68..1.0): Organic dune dive-in cushion (-2.2m splash) leveling smoothly into cruiseTargetY
       let heightOffset = 0;
       let settleBlend = 0;
       if (u < 0.68) {
         const p = u / 0.68;
-        const lift = Math.sin(p * Math.PI) * 17.5;
-        const emerge = -7.2 * Math.pow(1 - p, 2.2);
-        // Dip gently below surface right at plunge entry p=1
-        const plungeEntry = -1.35 * Math.pow(p, 3.0);
+        const lift = Math.sin(p * Math.PI) * 28.5;
+        const emerge = -12.0 * Math.pow(1 - p, 2.2);
+        const plungeEntry = -2.2 * Math.pow(p, 3.0);
         heightOffset = emerge + lift + plungeEntry;
         settleBlend = Math.max(0, (p - 0.72) / 0.28) * 0.35;
       } else {
         const s = (u - 0.68) / 0.32;
         const easeOut = 1 - Math.pow(1 - s, 3);
-        // Smoothly rebounds from -1.35m plunge depth up to 0.0m (exact cruiseTargetY)
-        const dipBounce = -Math.sin(s * Math.PI) * 0.65;
-        heightOffset = -1.35 * (1 - easeOut) + dipBounce * (1 - s);
+        const dipBounce = -Math.sin(s * Math.PI) * 1.05;
+        heightOffset = -2.2 * (1 - easeOut) + dipBounce * (1 - s);
         settleBlend = 0.35 + easeOut * 0.65;
       }
       head.y = cruiseTargetY + heightOffset;
 
-      // Fade out wake bulge as the Leviathan emerges into full view
+      // Fade out tsunami wake bulge as the Colossus erupts into full view
       this.wakeX = head.x;
       this.wakeZ = head.z;
-      this.wakeAmplitude = Math.max(0, (1 - u * 1.55) * 8.6);
+      this.wakeAmplitude = Math.max(0, (1 - u * 1.5) * 10.6);
       this.wakeActive = this.wakeAmplitude > 0.1;
 
       solveSpineChain(
@@ -1027,22 +1031,22 @@ export class LeviathanStateMachine {
       this.wakeAmplitude = 0;
       this.speed += (BASE_CRUISE_SPEED - this.speed) * (1 - Math.exp(-2.5 * dt));
 
-      // Majestic wide sweeping arc orbiting the Nomad's vicinity (~32m–60m)
+      // Majestic wide sweeping arc orbiting the Nomad's vicinity (~46m–82m, inside 50m MOUNT_RANGE)
       const head = this.nodes[0];
       const toNomadX = nomadX - head.x;
       const toNomadZ = nomadZ - head.z;
       const distToNomad = Math.hypot(toNomadX, toNomadZ);
 
-      let desiredYawRate = 0.16;
-      if (distToNomad > 38) {
+      let desiredYawRate = 0.14;
+      if (distToNomad > 48) {
         const desiredHeading = Math.atan2(toNomadX, toNomadZ);
         let diff = desiredHeading - this.headYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        const flankOffset = distToNomad < 75 ? 0.35 : 0.12;
-        desiredYawRate = Math.max(-0.42, Math.min(0.42, (diff + flankOffset) * 0.65));
-      } else if (distToNomad < 18) {
-        desiredYawRate = 0.22;
+        const flankOffset = distToNomad < 90 ? 0.34 : 0.12;
+        desiredYawRate = Math.max(-0.38, Math.min(0.38, (diff + flankOffset) * 0.62));
+      } else if (distToNomad < 26) {
+        desiredYawRate = 0.2;
       }
 
       this.headYawRate += (desiredYawRate - this.headYawRate) * (1 - Math.exp(-2.4 * dt));
@@ -1055,7 +1059,7 @@ export class LeviathanStateMachine {
       this._applyMesaDeflection(dt, obstacles);
 
       const groundY = this.getSandHeight(head.x, head.z);
-      const targetY = groundY - head.radius * 0.06;
+      const targetY = groundY - head.radius * 0.12;
       // Critically damped fluid buoyancy spring
       const kSpring = 18.0;
       const cDamp = 2 * Math.sqrt(kSpring);
@@ -1079,7 +1083,7 @@ export class LeviathanStateMachine {
     }
 
     if (this.state === LeviathanState.MOUNTING) {
-      this.speed += (DEFAULT_RIDE_SPEED - this.speed) * (1 - Math.exp(-2.0 * dt));
+      this.speed += (DEFAULT_RIDE_SPEED - this.speed) * (1 - Math.exp(-2.2 * dt));
       this.headYawRate *= Math.exp(-3.0 * dt);
       this.headYaw += this.headYawRate * dt;
 
@@ -1089,7 +1093,7 @@ export class LeviathanStateMachine {
       this._applyMesaDeflection(dt, obstacles);
 
       const groundY = this.getSandHeight(head.x, head.z);
-      const mountTargetY = groundY - head.radius * 0.06;
+      const mountTargetY = groundY - head.radius * 0.12;
       head.y += (mountTargetY - head.y) * (1 - Math.exp(-5.5 * dt));
       this.headVelY = 0;
 
@@ -1123,12 +1127,10 @@ export class LeviathanStateMachine {
       const diveTapped = Boolean(inputs.diveTapped);
       const powerCarveHeld = Boolean(inputs.powerCarve);
 
-      const steerResp = powerCarveHeld ? 8.4 : 5.6;
+      const steerResp = powerCarveHeld ? 10.5 : 5.8;
       this.turnInput += (rawSteer - this.turnInput) * (1 - Math.exp(-steerResp * dt));
 
-      // Lateral Counterweight Power-Carve ("R-Turn"):
-      // Holding [Q] + steering (A/D) triggers a full whip-banked R-turn; sharp steering at speed
-      // blends a fluid mid-level carve so turns always feel anchored and physical.
+      // Explosive Long-Tether Flank Suspension "R-Turn" ([Q] + [A]/[D]) & Straight-Q Lean-Back:
       const diveSuppress = Math.max(0, 1 - this.diveDepth * 3.5);
       const absSteer = Math.abs(rawSteer);
       const speedReady = Math.max(0, Math.min(1, (this.speed - 14.0) / 14.0));
@@ -1137,32 +1139,39 @@ export class LeviathanStateMachine {
         if (powerCarveHeld) {
           targetCarve = Math.min(1, absSteer) * diveSuppress;
         } else {
-          targetCarve = Math.min(1, absSteer) * 0.44 * speedReady * diveSuppress;
+          // Subtle organic flank shift on normal turns; full 10-14m suspension fires on [Q]+A/D
+          targetCarve = Math.min(1, absSteer) * 0.28 * speedReady * diveSuppress;
         }
       }
-      const carveRate = targetCarve > this.carveFactor ? 7.8 : 5.2;
+      const carveRate = targetCarve > this.carveFactor ? 8.8 : 5.8;
       this.carveFactor += (targetCarve - this.carveFactor) * (1 - Math.exp(-carveRate * dt));
 
       const targetSigned =
         absSteer > 0.08 ? Math.sign(rawSteer) * targetCarve : 0;
-      const signedRate = Math.abs(targetSigned) > Math.abs(this.carveSigned) ? 7.4 : 5.0;
+      const signedRate = Math.abs(targetSigned) > Math.abs(this.carveSigned) ? 8.4 : 5.6;
       this.carveSigned += (targetSigned - this.carveSigned) * (1 - Math.exp(-signedRate * dt));
+
+      // Straight-line [Q] taut cable lean-back (~6-7m cable payout) when holding Q with no A/D
+      const targetStraightLean = powerCarveHeld && absSteer <= 0.08 ? diveSuppress : 0;
+      const leanRate = targetStraightLean > this.straightLeanFactor ? 7.2 : 5.8;
+      this.straightLeanFactor +=
+        (targetStraightLean - this.straightLeanFactor) * (1 - Math.exp(-leanRate * dt));
 
       const hardPowerCarveNow = powerCarveHeld && absSteer > 0.25 && diveSuppress > 0.5;
       if (hardPowerCarveNow && !this._carveActivePrev) {
+        // Immediate whip-turn angular yaw impulse for razor-sharp explosive R-Turn entry!
+        const impulseDir = -Math.sign(rawSteer);
+        this.headYawRate += impulseDir * 0.42;
         this.onEvent('leviathan:powerCarve', {
           direction: Math.sign(rawSteer),
-          intensity: 0.72 + speedReady * 0.28,
+          intensity: 0.78 + speedReady * 0.22,
         });
       }
       this._carveActivePrev = hardPowerCarveNow;
 
       // Inverse dorsal-plate steering physics:
       // Pressing D (+rawSteer, Steer Right) pulls LEFT ScaleHook & pries LEFT dorsal plates (pryLeft),
-      // exposing softer inner flesh on the left to abrasive sand so Leviathan turns RIGHT away from irritation.
-      // Pressing A (-rawSteer, Steer Left) pulls RIGHT ScaleHook & pries RIGHT dorsal plates (pryRight),
-      // steering the Leviathan LEFT.
-      // Automatically fold dorsal plates flush against the carapace proportional to dive submersion!
+      // pressing A (-rawSteer, Steer Left) pulls RIGHT ScaleHook & pries RIGHT dorsal plates (pryRight).
       const diveRetract = Math.max(0, Math.min(1, Math.max(this.diveDepth * 1.15, this.sandSubmersion)));
       const pryAllowed = Math.max(0, 1 - diveRetract);
       const targetPryL = (rawSteer > 0.05 ? Math.min(1, rawSteer) : 0) * pryAllowed;
@@ -1199,23 +1208,21 @@ export class LeviathanStateMachine {
           (Math.min(1, 0.5 + this.diveCharge * 0.5) - this.diveDepth) * (1 - Math.exp(-6.2 * dt));
         this.airborneFactor *= Math.exp(-8.0 * dt);
 
-        // Release Space (after minimum 0.44s plunge so quick tap still completes a dramatic cycle)
-        // OR reach full charge -> launch explosive 35-48 deg soft-sand Porpoise Breach!
+        // Release Space (after minimum 0.44s plunge) OR reach full charge -> explosive Colossus Porpoise Breach!
         const minDiveElapsed = this.diveTimer >= 0.44;
         if ((minDiveElapsed && !diveHeld) || this.diveCharge >= 1.0) {
           const charge = Math.max(0.4, this.diveCharge);
           this.divePhase = 'BREACHING';
           this.porpoiseTimer = 0;
-          this.porpoiseDuration = 2.05 + charge * 0.48;
-          this.porpoisePeak = 13.8 + charge * 8.2; // 35–48° soaring eruption clearing dunes cleanly!
+          this.porpoiseDuration = 2.25 + charge * 0.5;
+          this.porpoisePeak = 22.0 + charge * 12.0; // Towering 22-34m Colossus breach!
           this.porpoiseSlammed = false;
-          // Immediate launch surge momentum out of the soft sand
-          this.speed = Math.max(this.speed + 7.0, 35.0 + charge * 9.5);
+          this.speed = Math.max(this.speed + 7.5, 36.0 + charge * 9.5);
           const head = this.nodes[0];
           const gY = this.getSandHeight(head.x, head.z);
           this.onEvent('leviathan:porpoiseBreach', {
             position: { x: head.x, y: gY, z: head.z },
-            intensity: 0.76 + charge * 0.24,
+            intensity: 0.78 + charge * 0.22,
             charge,
           });
         }
@@ -1230,8 +1237,8 @@ export class LeviathanStateMachine {
         }
       }
 
-      // Speed control: S slows to 11 m/s, neutral glides at 22 m/s, W pushes to 29 m/s,
-      // W+Shift surges to 35 m/s, Q Power-Carve holds explosive 34 m/s R-turn speed, Post-Breach surges to 51 m/s!
+      // Speed control: S slows to 11 m/s, neutral glides at 24 m/s, W pushes to 30 m/s,
+      // W+Shift surges to 36 m/s, Q+A/D Power-Carve holds explosive 38 m/s R-turn speed, Post-Breach surges to 51 m/s!
       if (this.breachBoostTimer > 0) {
         const boostTarget =
           MAX_RIDE_SPEED + (BREACH_BOOST_SPEED - MAX_RIDE_SPEED) * this.breachBoostFactor;
@@ -1239,15 +1246,15 @@ export class LeviathanStateMachine {
       } else if (this.divePhase === 'BREACHING') {
         this.targetSpeed = 38.0 + this.diveCharge * 7.0;
       } else if (this.divePhase === 'DIVING') {
-        this.targetSpeed = Math.max(this.speed, 28.0 + this.diveCharge * 7.5);
+        this.targetSpeed = Math.max(this.speed, 30.0 + this.diveCharge * 7.5);
       } else if (brake || throttle < -0.1) {
         this.targetSpeed = MIN_RIDE_SPEED;
+      } else if (hardPowerCarveNow) {
+        this.targetSpeed = Math.max(this.speed, 38.0);
       } else if (surge && throttle >= 0) {
         this.targetSpeed = MAX_RIDE_SPEED;
-      } else if (hardPowerCarveNow) {
-        this.targetSpeed = Math.max(this.speed, 33.5);
       } else if (throttle > 0.1) {
-        this.targetSpeed = 29.0;
+        this.targetSpeed = 30.0;
       } else {
         this.targetSpeed = DEFAULT_RIDE_SPEED;
       }
@@ -1256,9 +1263,9 @@ export class LeviathanStateMachine {
         this.breachBoostTimer > 0 && this.targetSpeed > this.speed
           ? 5.5
           : hardPowerCarveNow
-          ? 3.8
+          ? 4.6
           : this.targetSpeed > this.speed
-          ? 2.1
+          ? 2.2
           : 2.3;
       this.speed += (this.targetSpeed - this.speed) * (1 - Math.exp(-accelRate * dt));
       this.surgeFactor = Math.max(
@@ -1266,12 +1273,12 @@ export class LeviathanStateMachine {
         Math.min(1.45, (this.speed - DEFAULT_RIDE_SPEED) / (MAX_RIDE_SPEED - DEFAULT_RIDE_SPEED))
       );
 
-      // Whip-turn steering: authoritative base arcs rapidly amplified into razor-smooth banked R-turns on [Q]+A/D
-      const baseYawRate = 0.62 - Math.min(1, this.surgeFactor) * 0.1;
-      const carveYawBoost = this.carveFactor * (powerCarveHeld ? 0.56 : 0.18);
+      // Whip-fast explosive R-Turn steering: smooth authoritative cruising arcs -> razor-sharp 1.3 rad/s whip on [Q]+A/D!
+      const baseYawRate = 0.56 - Math.min(1, this.surgeFactor) * 0.08;
+      const carveYawBoost = this.carveFactor * (powerCarveHeld ? 0.78 : 0.16);
       const maxYawRate = baseYawRate + carveYawBoost;
       const desiredYawRate = -this.turnInput * maxYawRate;
-      const yawResponse = 2.6 + this.carveFactor * 3.8;
+      const yawResponse = 3.0 + this.carveFactor * (powerCarveHeld ? 6.4 : 2.2);
       this.headYawRate += (desiredYawRate - this.headYawRate) * (1 - Math.exp(-yawResponse * dt));
       this.headYaw += this.headYawRate * dt;
 
@@ -1286,24 +1293,24 @@ export class LeviathanStateMachine {
       let breachSettleBlend = 1.0;
 
       if (this.divePhase === 'DIVING') {
-        // Deep-Sand Plunge (-5.4m to -7.3m) with smooth parabolic anterior arch (zero head gap!)
-        const plungeDepth = 5.4 + this.diveCharge * 1.9;
+        // Deep-Sand Colossus Plunge (-8.6m to -12.0m) with smooth unbroken anterior arch
+        const plungeDepth = 8.6 + this.diveCharge * 3.4;
         const plungeTarget = groundY - plungeDepth;
         const kDive = 18.0;
         const cDive = 2 * Math.sqrt(kDive);
         this.headVelY += ((plungeTarget - head.y) * kDive - this.headVelY * cDive) * dt;
         head.y += this.headVelY * dt;
-        const targetDivePitch = -0.42 - this.diveCharge * 0.2;
+        const targetDivePitch = -0.44 - this.diveCharge * 0.2;
         this.headPitch += (targetDivePitch - this.headPitch) * (1 - Math.exp(-7.5 * dt));
       } else if (this.divePhase === 'BREACHING') {
         const u = Math.min(1, this.porpoiseTimer / this.porpoiseDuration);
-        const cruiseY = groundY - head.radius * 0.06;
+        const cruiseY = groundY - head.radius * 0.12;
         if (u < 0.72) {
-          // Explosive 35°–48° parabolic Soft-Sand Breach Arc sending front 16 rings soaring unbroken!
+          // Explosive parabolic Colossus Soft-Sand Breach Arc sending anterior 18 rings soaring unbroken!
           const p = u / 0.72;
           const arcLift = Math.sin(p * Math.PI) * this.porpoisePeak;
-          const emergeOffset = -5.6 * Math.pow(1 - p, 2.25);
-          const sliceEntry = -2.8 * Math.pow(p, 3.0);
+          const emergeOffset = -8.8 * Math.pow(1 - p, 2.25);
+          const sliceEntry = -3.8 * Math.pow(p, 3.0);
           const targetY = cruiseY + emergeOffset + arcLift + sliceEntry;
           const prevY = head.y;
           head.y += (targetY - head.y) * (1 - Math.exp(-10.5 * dt));
@@ -1313,7 +1320,7 @@ export class LeviathanStateMachine {
           this.headPitch += (targetBreachPitch - this.headPitch) * (1 - Math.exp(-9.0 * dt));
           breachSettleBlend = Math.max(0, (p - 0.74) / 0.26) * 0.34;
         } else {
-          // Smooth fluid re-entry slice into soft dune (unbroken dorsal arch) + 51 m/s surge!
+          // Smooth fluid re-entry slice into soft dune + 51 m/s surge!
           if (!this.porpoiseSlammed) {
             this.porpoiseSlammed = true;
             this.breachBoostTimer = 3.4;
@@ -1321,13 +1328,12 @@ export class LeviathanStateMachine {
             this.speed = Math.max(this.speed, BREACH_BOOST_SPEED);
             this.onEvent('leviathan:breachSlam', {
               position: { x: head.x, y: groundY, z: head.z },
-              intensity: 0.82 + this.diveCharge * 0.18,
+              intensity: 0.85 + this.diveCharge * 0.15,
             });
           }
           const s = (u - 0.72) / 0.28;
           const easeOut = 1 - Math.pow(1 - s, 3);
-          // Smooth fluid sand absorption trough (-2.6m -> buoyant glide back to cruiseY with zero detachment)
-          const fluidTrough = -2.6 * (1 - easeOut) - Math.sin(s * Math.PI) * 0.72 * (1 - s);
+          const fluidTrough = -3.8 * (1 - easeOut) - Math.sin(s * Math.PI) * 1.1 * (1 - s);
           const targetY = cruiseY + fluidTrough;
           const kRec = 20.0;
           const cRec = 2 * Math.sqrt(kRec);
@@ -1338,21 +1344,21 @@ export class LeviathanStateMachine {
           breachSettleBlend = 0.34 + easeOut * 0.66;
         }
       } else {
-        // Soft fluid desert gliding: 45–55% submerged with spring-damped buoyancy gliding through dune crests!
-        const aheadGround = this.getSandHeight(head.x + dirX * 10.0, head.z + dirZ * 10.0);
+        // Soft fluid desert gliding (~55% submerged): 9.5m tall armored dorsal ridge cutting through soft dunes!
+        const aheadGround = this.getSandHeight(head.x + dirX * 14.0, head.z + dirZ * 14.0);
         const slopeDrop = Math.max(0, groundY - aheadGround);
-        const crestBuoyancy = Math.min(1.85, slopeDrop * (this.speed / 30.0) * 0.48);
-        const rhythmWave = Math.sin(this.elapsedTime * (2.4 + this.speed * 0.068)) * 0.62;
+        const crestBuoyancy = Math.min(2.4, slopeDrop * (this.speed / 30.0) * 0.52);
+        const rhythmWave = Math.sin(this.elapsedTime * (2.2 + this.speed * 0.06)) * 0.78;
         const targetY =
           groundY -
-          head.radius * (0.06 - Math.min(1, this.surgeFactor) * 0.05) +
+          head.radius * (0.12 - Math.min(1, this.surgeFactor) * 0.04) +
           crestBuoyancy +
           rhythmWave;
         const kGlide = 18.0;
         const cGlide = 2 * Math.sqrt(kGlide);
         this.headVelY += ((targetY - head.y) * kGlide - this.headVelY * cGlide) * dt;
         head.y += this.headVelY * dt;
-        const targetPitch = Math.atan2(aheadGround - groundY, 10.0) * 0.65;
+        const targetPitch = Math.atan2(aheadGround - groundY, 14.0) * 0.65;
         this.headPitch += (targetPitch - this.headPitch) * (1 - Math.exp(-4.5 * dt));
       }
 
@@ -1375,8 +1381,8 @@ export class LeviathanStateMachine {
       // Compute Nomad dorsal sand submersion (0..1) from actual rider segment depth vs. fluid sand crest
       const riderNode = this.nodes[RIDER_SEGMENT_INDEX];
       const sandAtRider = this.getSandHeight(riderNode.x, riderNode.z);
-      const riderPerchY = riderNode.y + riderNode.radius * 1.12;
-      const rawSub = Math.max(0, Math.min(1, (sandAtRider - (riderPerchY - 0.85)) / 1.9));
+      const riderPerchY = riderNode.y + riderNode.radius * 1.11;
+      const rawSub = Math.max(0, Math.min(1, (sandAtRider - (riderPerchY - 1.4)) / 3.2));
       const targetSub =
         this.divePhase === 'DIVING'
           ? Math.max(rawSub, this.diveDepth * 0.92)
@@ -1392,16 +1398,17 @@ export class LeviathanStateMachine {
       this.surgeFactor *= Math.exp(-4.0 * dt);
       this.carveFactor *= Math.exp(-8.0 * dt);
       this.carveSigned *= Math.exp(-8.0 * dt);
+      this.straightLeanFactor *= Math.exp(-8.0 * dt);
       this._carveActivePrev = false;
       this.headYawRate *= Math.exp(-2.2 * dt);
       this.headYaw += this.headYawRate * dt;
-      this.speed += (31.0 - this.speed) * (1 - Math.exp(-2.4 * dt));
+      this.speed += (42.0 - this.speed) * (1 - Math.exp(-2.8 * dt));
 
       const head = this.nodes[0];
       const dirX = Math.sin(this.headYaw);
       const dirZ = Math.cos(this.headYaw);
-      // Smooth head-first nose dive (-36 deg -> -49 deg) pulling all 48 rings cleanly beneath the sand funnel
-      const targetPitch = -Math.min(0.86, 0.62 + this.stateTime * 0.22);
+      // Steep head-first nose dive pulling all 54 colossus rings cleanly beneath the sand funnel
+      const targetPitch = -Math.min(0.92, 0.68 + this.stateTime * 0.22);
       this.headPitch += (targetPitch - this.headPitch) * (1 - Math.exp(-6.0 * dt));
       const absPitch = Math.abs(this.headPitch);
       const horizSpeed = Math.cos(absPitch) * this.speed;
@@ -1426,11 +1433,11 @@ export class LeviathanStateMachine {
         0
       );
 
-      // Keep dismount active until the slender tail tip actually clears well beneath the dunes (zero cut-off seam!)
+      // Keep dismount active until the slender tail tip clears completely beneath the dunes (zero cut-off seam!)
       const tail = this.nodes[this.nodes.length - 1];
       const tailGround = this.getSandHeight(tail.x, tail.z);
-      const tailSubmerged = tail.y < tailGround - Math.max(1.8, tail.radius * 2.6);
-      if ((this.stateTime >= 2.2 && tailSubmerged) || this.stateTime >= 7.5) {
+      const tailSubmerged = tail.y < tailGround - Math.max(2.2, tail.radius * 3.0);
+      if ((this.stateTime >= 2.2 && tailSubmerged) || this.stateTime >= 8.5) {
         this.reset();
       }
     }

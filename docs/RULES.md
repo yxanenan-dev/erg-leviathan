@@ -11,7 +11,7 @@
 - 1 Three.js unit = 1 meter.
 - Right-handed Y-up: `+Y` is UP, `-Z` is FORWARD, `+X` is RIGHT.
 - Default player height: `1.8m`.
-- Default Leviathan (sand creature) scale: Diameter `8m–12m`, Length `90m–120m`.
+- Default Leviathan (sand creature) scale: Diameter `18m–20m`, Length `190m–210m`.
 
 ## 3. Performance & Rendering Budget
 - Target: Locked 60 FPS in desktop fullscreen.

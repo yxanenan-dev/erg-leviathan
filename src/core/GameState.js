@@ -24,6 +24,7 @@ export const AppMode = Object.freeze({
 });
 
 export const FURROW_TRAIL_COUNT = 16;
+export const LEVIATHAN_SEGMENT_COUNT = 54;
 
 /**
  * Shared read-only-by-convention state registry so modules never import
@@ -59,8 +60,9 @@ export class GameState {
     /** @type {Array<{ x: number, z: number, radius: number, rx?: number, rz?: number, yaw?: number, height?: number }>} */
     this.obstacles = [];
 
-    // Focus point for desert mesh & directional shadow frustum tracking
+    // Focus point & camera transform for desert mesh, foreground sand VFX & shadow frustum tracking
     this.focusPosition = new THREE.Vector3(0, 0, 0);
+    this.cameraPosition = new THREE.Vector3(0, 3.2, 18);
     this.cameraQuaternion = new THREE.Quaternion();
 
     // Nomad (player) shared state
@@ -69,11 +71,12 @@ export class GameState {
     this.nomadForward = new THREE.Vector3(0, 0, -1);
     this.nomadSpeed = 0;
     this.nomadYaw = 0;
+    this.nomadGrounded = true;
     this.nomadHandLeft = new THREE.Vector3(0, 1.3, 0);
     this.nomadHandRight = new THREE.Vector3(0, 1.3, 0);
     this.driftStepActive = false;
     this.seismicSignature = 0; // 0..1 ground vibration signature (flattens during Drift-Step)
-    this.apexStanceFactor = 0; // 0..1 heroic crest stance blend while riding
+    this.apexStanceFactor = 0; // 0..1 Power-Carve / cable-lean display intensity while riding
 
     // Leviathan shared state
     /** @type {string} */
@@ -92,13 +95,15 @@ export class GameState {
     this.leviathanAirborneFactor = 0; // 0 surface -> 1 peak airborne porpoise breach
     this.leviathanBreachBoost = 0; // 0..1 temporary speed burst after re-entry slam
     this.leviathanRiderRoll = 0; // current dorsal lateral saddle angle in radians
+    this.leviathanRiderSegPos = 6.1; // continuous axial spine index for dynamic tether payout
     this.leviathanCarveFactor = 0; // 0..1 active Power-Carve R-turn intensity
     this.leviathanCarveSigned = 0; // -1..+1 signed Power-Carve (+ = right turn / left outer flank)
+    this.leviathanStraightLean = 0; // 0..1 straight-line [Q] taut cable lean-back blend
 
     // Subterranean wake bulge descriptor (consumed by SandFloor without coupling)
     this.wakeActive = false;
     this.wakePosition = new THREE.Vector3(0, 0, 0);
-    this.wakeRadius = 18;
+    this.wakeRadius = 32;
     this.wakeAmplitude = 0;
 
     // Pre-allocated furrow trail ring buffer: vec4(worldX, worldZ, fadeStrength 0..1, radius)
@@ -107,7 +112,7 @@ export class GameState {
     /** @type {THREE.Vector4[]} */
     this.furrowPoints = Array.from(
       { length: FURROW_TRAIL_COUNT },
-      () => new THREE.Vector4(0, 0, 0, 6.8)
+      () => new THREE.Vector4(0, 0, 0, 11.5)
     );
 
     // PulseStake shared state
@@ -127,9 +132,9 @@ export class GameState {
     /** @type {((ringIdx: number, lateralAngle: number, outPos: THREE.Vector3, outNormal: THREE.Vector3) => boolean) | null} */
     this.sampleDorsalSurface = null;
 
-    // Pre-allocated 48-sphere Leviathan spine collision chain populated by LeviathanSystem (zero coupling, zero GC)
+    // Pre-allocated 54-sphere Leviathan spine collision chain populated by LeviathanSystem (zero coupling, zero GC)
     /** @type {Array<{ x: number, y: number, z: number, radius: number, active: boolean }>} */
-    this.leviathanColliders = Array.from({ length: 48 }, () => ({
+    this.leviathanColliders = Array.from({ length: LEVIATHAN_SEGMENT_COUNT }, () => ({
       x: 0,
       y: -100,
       z: 0,

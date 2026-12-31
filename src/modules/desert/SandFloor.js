@@ -272,11 +272,91 @@ function createCleanMesaGeometry(seed) {
 }
 
 /**
+ * Generates a soft powdery golden-ochre radial sand puff texture for on-foot boot kicks
+ * and landing puffs (warm sunlit desert tones only — never white).
+ * @returns {THREE.CanvasTexture}
+ */
+function createBootSandTexture() {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  const g = ctx.createRadialGradient(size * 0.5, size * 0.5, 2, size * 0.5, size * 0.5, size * 0.48);
+  g.addColorStop(0.0, 'rgba(232, 184, 114, 0.92)');
+  g.addColorStop(0.38, 'rgba(212, 158, 86, 0.72)');
+  g.addColorStop(0.72, 'rgba(186, 132, 66, 0.30)');
+  g.addColorStop(1.0, 'rgba(166, 114, 54, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle loose sand grains inside the puff
+  for (let i = 0; i < 42; i++) {
+    const a = (i * 2.39996) % (Math.PI * 2);
+    const r = Math.sqrt((i + 0.5) / 42) * size * 0.38;
+    const gx = size * 0.5 + Math.cos(a) * r;
+    const gy = size * 0.5 + Math.sin(a) * r;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(244, 198, 128, 0.55)' : 'rgba(160, 108, 48, 0.45)';
+    ctx.fillRect(gx, gy, 2, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Generates a tapered powdery golden sand-streak texture for Layer 3 foreground
+ * high-speed wind-blasted desert sand rushing past the rider and near-camera space.
+ * @returns {THREE.CanvasTexture}
+ */
+function createForegroundSandStreakTexture() {
+  const w = 32;
+  const h = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  ctx.clearRect(0, 0, w, h);
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0.0, 'rgba(226, 174, 100, 0.0)');
+  g.addColorStop(0.25, 'rgba(234, 184, 108, 0.65)');
+  g.addColorStop(0.55, 'rgba(224, 170, 96, 0.85)');
+  g.addColorStop(0.85, 'rgba(196, 142, 72, 0.38)');
+  g.addColorStop(1.0, 'rgba(180, 126, 62, 0.0)');
+
+  ctx.save();
+  ctx.scale(1, 2);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(w * 0.5, h * 0.25, w * 0.34, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Granular golden flecks along the rushing streak
+  for (let i = 0; i < 22; i++) {
+    const t = (i + 0.5) / 22;
+    const py = 6 + t * (h - 12);
+    const px = w * 0.5 + Math.sin(i * 4.7) * (w * 0.22) * Math.sin(t * Math.PI);
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(246, 200, 126, 0.72)' : 'rgba(176, 120, 54, 0.58)';
+    ctx.fillRect(px, py, 2, 3);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
  * SandFloor module:
- * - Endless grid-snapped procedural desert dune mesh (64x64, locked 60 FPS)
+ * - Endless grid-snapped procedural desert dune mesh (96x96, locked 60 FPS)
  * - Fast 2-tap wind-sculpted PBR sand shader (golden-ochre troughs, sunlit crests,
  *   lightweight analytic sand sheen, and gated zero-sqrt Leviathan furrow trail)
- * - Dynamic subterranean Leviathan wake bulge deformation
+ * - Towering 250m Approaching Sand Tsunami Wake mesh sharing the exact SandFloor PBR material
+ * - Layer 3A Foreground Airborne Sand Streaks (high-speed RIDING / R-Turn / DIVING)
+ * - Layer 3B On-Foot Boot Sand Kicks & Landing Puffs (reading GameState purely, zero coupling)
  * - Seamless desert horizon sky dome matching FogExp2 aerial perspective
  * - Clean stratified sandstone mesas published to GameState.obstacles (zero coupling)
  */
@@ -315,14 +395,66 @@ export class SandFloor {
     this._rockMats = [];
     this._rockTex = null;
 
-    // Scratch vectors (zero per-frame allocations)
+    // Scratch vectors & quaternions (zero per-frame allocations)
     this._tmpNormal = new THREE.Vector3();
+    this._vA = new THREE.Vector3();
+    this._vScale = new THREE.Vector3();
+    this._vCamRight = new THREE.Vector3();
+    this._vCamUp = new THREE.Vector3();
+    this._vCamFwd = new THREE.Vector3();
+    this._vZAxis = new THREE.Vector3(0, 0, 1);
+    this._qSpin = new THREE.Quaternion();
+    this._qAlign = new THREE.Quaternion();
+    this._m4 = new THREE.Matrix4();
     this._sunDir = new THREE.Vector3(0.55, 0.36, -0.75).normalize();
+
     this._prevWakeActive = false;
     this._prevWakeMinX = 0;
     this._prevWakeMaxX = -1;
     this._prevWakeMinZ = 0;
     this._prevWakeMaxZ = -1;
+
+    // 250m Approaching Sand Tsunami Ridge (reuses exact this._sandMat PBR shader!)
+    this._tsunamiCols = 15;
+    this._tsunamiRows = 19;
+    this._tsunamiGeo = null;
+    this._tsunamiMesh = null;
+
+    // Layer 3A: Foreground Airborne Sand Streaks (48 InstancedMesh, high-speed RIDING / R-Turn / DIVING)
+    this._maxFgSand = 48;
+    this._fgSandMesh = null;
+    this._fgSandGeo = null;
+    this._fgSandMat = null;
+    this._fgSandTex = null;
+    this._fgPos = new Float32Array(this._maxFgSand * 3);
+    this._fgVel = new Float32Array(this._maxFgSand * 3);
+    this._fgAge = new Float32Array(this._maxFgSand);
+    this._fgLife = new Float32Array(this._maxFgSand);
+    this._fgWidth = new Float32Array(this._maxFgSand);
+    this._fgLen = new Float32Array(this._maxFgSand);
+    this._fgCursor = 0;
+    this._fgEmitTimer = 0;
+    this._hadActiveFgSand = false;
+
+    // Layer 3B: On-Foot Boot Sand Kicks & Landing Puffs (64 InstancedMesh, reading GameState purely)
+    this._maxBootSand = 64;
+    this._bootSandMesh = null;
+    this._bootSandGeo = null;
+    this._bootSandMat = null;
+    this._bootSandTex = null;
+    this._bootPos = new Float32Array(this._maxBootSand * 3);
+    this._bootVel = new Float32Array(this._maxBootSand * 3);
+    this._bootAge = new Float32Array(this._maxBootSand);
+    this._bootLife = new Float32Array(this._maxBootSand);
+    this._bootScale = new Float32Array(this._maxBootSand);
+    this._bootSpin = new Float32Array(this._maxBootSand);
+    this._bootCursor = 0;
+    this._bootStrideAccum = 0;
+    this._bootSide = 1;
+    this._bootPrevGrounded = true;
+    this._bootPrevVelY = 0;
+    this._bootDriftTimer = 0;
+    this._hadActiveBootSand = false;
   }
 
   /**
@@ -377,6 +509,7 @@ export class SandFloor {
     this._sandMesh.frustumCulled = false;
     this._root.add(this._sandMesh);
 
+    this._buildWakeTsunamiAndSandLayers();
     this._buildSkyDome(this._sunDir);
     this._buildDesertLandmarks(maxAniso);
 
@@ -829,11 +962,11 @@ export class SandFloor {
                   ? Math.exp(-across * across * invLatSq * 1.9) *
                     Math.exp(-Math.pow((along + rad * 1.02) / (rad * 0.72), 2))
                   : 0;
-              const lift = crestLift - amp * 0.38 * troughFactor;
+              const lift = (crestLift - amp * 0.38 * troughFactor) * 0.38;
               pos.setY(idx, this._baseHeights[idx] + lift);
 
               // Physically accurate outward anisotropic gradient normals so sunlight pops the advancing ridge crest
-              const gradScale = 3.15 * crestLift;
+              const gradScale = 1.65 * crestLift;
               const gAcross = across * invLatSq * gradScale;
               const gAlong = shiftedAlong * invFwdSq * gradScale;
               const wx = pos.getX(idx) + this._snapX;
@@ -862,11 +995,555 @@ export class SandFloor {
   }
 
   /**
-   * Standard module lifecycle: update(dt).
-   * @param {number} _dt
+   * Builds:
+   * 1. Towering 250m Approaching Sand Tsunami Wake mesh reusing this._sandMat (exact SandFloor PBR look!)
+   * 2. Layer 3A: Foreground Airborne Sand Streaks (48 InstancedMesh, zero shadows, zero GC)
+   * 3. Layer 3B: On-Foot Boot Sand Kicks & Landing Puffs (64 InstancedMesh, zero shadows, zero GC)
    */
-  update(_dt) {
+  _buildWakeTsunamiAndSandLayers() {
+    // 1. 250m Sand-Textured Tsunami Wake Ridge (15 x 19 dynamic grid, 1 draw call, identical PBR sand!)
+    const cols = this._tsunamiCols;
+    const rows = this._tsunamiRows;
+    const vCount = cols * rows;
+    const positions = new Float32Array(vCount * 3);
+    const normals = new Float32Array(vCount * 3);
+    const uvs = new Float32Array(vCount * 2);
+    const indices = [];
+
+    for (let i = 0; i < vCount; i++) {
+      normals[i * 3 + 1] = 1;
+    }
+    for (let r = 0; r < rows - 1; r++) {
+      for (let c = 0; c < cols - 1; c++) {
+        const a = r * cols + c;
+        const b = a + 1;
+        const cIdx = (r + 1) * cols + c;
+        const d = cIdx + 1;
+        // Front face (+right x +dir = +Y upward)
+        indices.push(a, b, cIdx);
+        indices.push(b, d, cIdx);
+      }
+    }
+
+    this._tsunamiGeo = new THREE.BufferGeometry();
+    this._tsunamiGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    this._tsunamiGeo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    this._tsunamiGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    this._tsunamiGeo.setIndex(indices);
+
+    this._tsunamiMesh = new THREE.Mesh(this._tsunamiGeo, this._sandMat);
+    this._tsunamiMesh.visible = false;
+    this._tsunamiMesh.castShadow = false;
+    this._tsunamiMesh.receiveShadow = false;
+    this._tsunamiMesh.frustumCulled = false;
+    this._root.add(this._tsunamiMesh);
+
+    // 2. Layer 3A: Foreground Airborne Sand Streaks (RIDING / R-Turn / DIVING near-camera golden sand rush)
+    this._fgSandTex = createForegroundSandStreakTexture();
+    this._fgSandGeo = new THREE.PlaneGeometry(1, 1);
+    this._fgSandMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: this._fgSandTex,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    this._fgSandMesh = new THREE.InstancedMesh(this._fgSandGeo, this._fgSandMat, this._maxFgSand);
+    this._fgSandMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this._fgSandMesh.frustumCulled = false;
+    this._fgSandMesh.castShadow = false;
+    this._fgSandMesh.receiveShadow = false;
+    this._fgSandMesh.visible = false;
+    this._root.add(this._fgSandMesh);
+
+    // 3. Layer 3B: On-Foot Boot Sand Kicks & Landing Puffs (soft powdery dunes underfoot)
+    this._bootSandTex = createBootSandTexture();
+    this._bootSandGeo = new THREE.PlaneGeometry(1, 1);
+    this._bootSandMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: this._bootSandTex,
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this._bootSandMesh = new THREE.InstancedMesh(
+      this._bootSandGeo,
+      this._bootSandMat,
+      this._maxBootSand
+    );
+    this._bootSandMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this._bootSandMesh.frustumCulled = false;
+    this._bootSandMesh.castShadow = false;
+    this._bootSandMesh.receiveShadow = false;
+    this._bootSandMesh.visible = false;
+    this._root.add(this._bootSandMesh);
+
+    // Initialize zero-scale matrices
+    this._m4.makeScale(0, 0, 0);
+    for (let i = 0; i < this._maxFgSand; i++) {
+      this._fgSandMesh.setMatrixAt(i, this._m4);
+    }
+    for (let i = 0; i < this._maxBootSand; i++) {
+      this._bootSandMesh.setMatrixAt(i, this._m4);
+    }
+  }
+
+  /**
+   * Updates the towering 250m Approaching Sand Tsunami Wake mesh (+9.5-13.5m rolling dune crest)
+   * textured identically to SandFloor with world-locked UVs and analytical outward normals.
+   */
+  _updateWakeTsunami() {
+    if (!this._tsunamiMesh || !this._tsunamiGeo) return;
+    const active = Boolean(this._state.wakeActive && this._state.wakeAmplitude > 0.1);
+    this._tsunamiMesh.visible = active;
+    if (!active) return;
+
+    const wakeX = this._state.wakePosition.x;
+    const wakeZ = this._state.wakePosition.z;
+    const fwdX = this._state.leviathanForward.x || 0;
+    const fwdZ = this._state.leviathanForward.z || 1;
+    const fLen = Math.hypot(fwdX, fwdZ) || 1;
+    const dirX = fwdX / fLen;
+    const dirZ = fwdZ / fLen;
+    const rightX = -dirZ;
+    const rightZ = dirX;
+
+    const rad = Math.max(24.0, this._state.wakeRadius || 34.0);
+    const farFactor = Math.min(1.0, (this._state.approachDistance || 0) / 185.0);
+    // Towering +10-13.5m surging golden sand-crest visible unmistakably from 250m away!
+    const peakH = Math.max(9.5, this._state.wakeAmplitude) * (1.02 + farFactor * 0.28);
+    const halfW = rad * (1.08 + farFactor * 0.14);
+    const lenBack = rad * 2.35;
+    const lenFront = rad * 1.05;
+    const totalLen = lenBack + lenFront;
+    const t = this._state.elapsedTime;
+    const uvScale = this._uvScale;
+
+    const cols = this._tsunamiCols;
+    const rows = this._tsunamiRows;
+    const posArr = this._tsunamiGeo.attributes.position.array;
+    const normArr = this._tsunamiGeo.attributes.normal.array;
+    const uvArr = this._tsunamiGeo.attributes.uv.array;
+
+    for (let r = 0; r < rows; r++) {
+      const v = r / (rows - 1); // 0 = rear tail, 1 = leading prow edge
+      const along = -lenBack + v * totalLen;
+      // Asymmetric tsunami longitudinal profile: steep surging prow crest around v=0.72, long rolling spine behind
+      const prowDist = v < 0.72 ? (0.72 - v) / 0.72 : (v - 0.72) / 0.28;
+      const longEnv = Math.max(0, Math.cos(prowDist * Math.PI * 0.5));
+      const longArch = Math.pow(longEnv, v >= 0.72 ? 1.25 : 1.55);
+      // Taper width smoothly toward prow & tail
+      const widthScale = 0.34 + 0.66 * Math.sin(v * Math.PI);
+      const rowHalfW = halfW * widthScale;
+
+      for (let c = 0; c < cols; c++) {
+        const u = (c / (cols - 1)) * 2.0 - 1.0; // -1..+1 across
+        const across = u * rowHalfW;
+        const wx = wakeX + dirX * along + rightX * across;
+        const wz = wakeZ + dirZ * along + rightZ * across;
+        const baseY = getSandHeight(wx, wz);
+
+        // Sharp windswept central dune crest + subtle lateral wave shoulders, perimeter buried -3.8m into dunes
+        const latEnv = Math.max(0, Math.cos(u * Math.PI * 0.5));
+        const latRidge = Math.pow(latEnv, 1.55);
+        const shoulderWave = 1.0 + 0.14 * Math.sin(along * 0.16 - t * 9.0 + Math.abs(u) * 1.4);
+        const crestSharp = 1.0 + 0.18 * Math.exp(-u * u * 7.5);
+        const edgeFade = longArch * latRidge;
+        const skirtSink = (1.0 - Math.min(1.0, edgeFade * 3.8)) * 3.8;
+        const wy = baseY + peakH * edgeFade * shoulderWave * crestSharp - skirtSink;
+
+        const idx = r * cols + c;
+        const i3 = idx * 3;
+        const i2 = idx * 2;
+        posArr[i3] = wx;
+        posArr[i3 + 1] = wy;
+        posArr[i3 + 2] = wz;
+        uvArr[i2] = wx * uvScale;
+        uvArr[i2 + 1] = wz * uvScale;
+      }
+    }
+
+    // Fast exact finite-difference normals across the tsunami grid (+right x +dir = +Y)
+    for (let r = 0; r < rows; r++) {
+      const rPrev = r > 0 ? r - 1 : 0;
+      const rNext = r < rows - 1 ? r + 1 : rows - 1;
+      for (let c = 0; c < cols; c++) {
+        const cPrev = c > 0 ? c - 1 : 0;
+        const cNext = c < cols - 1 ? c + 1 : cols - 1;
+
+        const iL = (r * cols + cPrev) * 3;
+        const iR = (r * cols + cNext) * 3;
+        const iD = (rPrev * cols + c) * 3;
+        const iU = (rNext * cols + c) * 3;
+
+        const ecx = posArr[iR] - posArr[iL];
+        const ecy = posArr[iR + 1] - posArr[iL + 1];
+        const ecz = posArr[iR + 2] - posArr[iL + 2];
+
+        const erx = posArr[iU] - posArr[iD];
+        const ery = posArr[iU + 1] - posArr[iD + 1];
+        const erz = posArr[iU + 2] - posArr[iD + 2];
+
+        const nx = ecy * erz - ecz * ery;
+        const ny = ecz * erx - ecx * erz;
+        const nz = ecx * ery - ecy * erx;
+        const len = Math.hypot(nx, ny, nz) || 1;
+        const i3 = (r * cols + c) * 3;
+        normArr[i3] = nx / len;
+        normArr[i3 + 1] = ny / len;
+        normArr[i3 + 2] = nz / len;
+      }
+    }
+
+    this._tsunamiGeo.attributes.position.needsUpdate = true;
+    this._tsunamiGeo.attributes.normal.needsUpdate = true;
+    this._tsunamiGeo.attributes.uv.needsUpdate = true;
+  }
+
+  /**
+   * Emits a single Layer 3A foreground airborne golden sand streak rushing past rider/camera.
+   */
+  _emitForegroundSand(x, y, z, vx, vy, vz, life, width, length) {
+    const idx = this._fgCursor;
+    this._fgCursor = (this._fgCursor + 1) % this._maxFgSand;
+    const i3 = idx * 3;
+    this._fgPos[i3] = x;
+    this._fgPos[i3 + 1] = y;
+    this._fgPos[i3 + 2] = z;
+    this._fgVel[i3] = vx;
+    this._fgVel[i3 + 1] = vy;
+    this._fgVel[i3 + 2] = vz;
+    this._fgAge[idx] = 0;
+    this._fgLife[idx] = life;
+    this._fgWidth[idx] = width;
+    this._fgLen[idx] = length;
+  }
+
+  /**
+   * Updates Layer 3A Foreground Airborne Sand Streaks during high-speed RIDING / R-Turn / DIVING.
+   * Zero allocations, skips matrix upload when idle.
+   * @param {number} dt
+   */
+  _updateForegroundSand(dt) {
+    if (!this._fgSandMesh) return;
+    const st = this._state;
+    const riding = st.leviathanState === 'RIDING';
+    const speed = st.leviathanSpeed || 0;
+    const carve = st.leviathanCarveFactor || 0;
+    const carveSigned = st.leviathanCarveSigned || 0;
+    const diveBoost = st.leviathanDivePhase === 'DIVING' ? 1.0 : st.sandSubmersion || 0;
+
+    if (riding && (speed > 15.0 || carve > 0.12 || diveBoost > 0.1)) {
+      const intensity = Math.min(1.8, Math.max(0.25, (speed - 14.0) / 16.0) + carve * 0.85 + diveBoost * 0.9);
+      const interval = Math.max(0.016, 0.048 - intensity * 0.019);
+      this._fgEmitTimer += dt;
+      if (this._fgEmitTimer >= interval) {
+        this._fgEmitTimer = 0;
+        const camPos = st.cameraPosition;
+        const camQ = st.cameraQuaternion;
+        this._vCamRight.set(1, 0, 0).applyQuaternion(camQ);
+        this._vCamUp.set(0, 1, 0).applyQuaternion(camQ);
+        this._vCamFwd.set(0, 0, -1).applyQuaternion(camQ);
+
+        const fwdX = st.leviathanForward.x || 0;
+        const fwdZ = st.leviathanForward.z || 1;
+        const rightX = -fwdZ;
+        const rightZ = fwdX;
+        const outSide = carveSigned >= 0 ? -1 : 1;
+
+        const spawnCount = carve > 0.35 || diveBoost > 0.3 ? 3 : 2;
+        for (let k = 0; k < spawnCount; k++) {
+          const depth = 2.6 + Math.random() * 9.5;
+          const spreadX = (Math.random() - 0.5) * (5.2 + depth * 0.65);
+          const spreadY = (Math.random() - 0.42) * (3.2 + depth * 0.35);
+          const sx =
+            camPos.x +
+            this._vCamFwd.x * depth +
+            this._vCamRight.x * spreadX +
+            this._vCamUp.x * spreadY;
+          const sy =
+            camPos.y +
+            this._vCamFwd.y * depth +
+            this._vCamRight.y * spreadX +
+            this._vCamUp.y * spreadY;
+          const sz =
+            camPos.z +
+            this._vCamFwd.z * depth +
+            this._vCamRight.z * spreadX +
+            this._vCamUp.z * spreadY;
+
+          const rushSpd = speed * (0.95 + Math.random() * 0.55) + carve * 14.0;
+          const crossSpd = carve * (9.5 + Math.random() * 8.0) * outSide;
+          this._emitForegroundSand(
+            sx,
+            sy,
+            sz,
+            -fwdX * rushSpd + rightX * crossSpd + (Math.random() - 0.5) * 3.2,
+            -1.4 + (Math.random() - 0.35) * 3.5 + carve * 3.2,
+            -fwdZ * rushSpd + rightZ * crossSpd + (Math.random() - 0.5) * 3.2,
+            0.22 + Math.random() * 0.22,
+            0.055 + Math.random() * 0.065 + diveBoost * 0.04,
+            0.75 + Math.random() * 1.15 + carve * 0.65
+          );
+        }
+      }
+    }
+
+    const maxF = this._maxFgSand;
+    const camQ = st.cameraQuaternion;
+    let activeCount = 0;
+    for (let i = 0; i < maxF; i++) {
+      if (this._fgAge[i] < this._fgLife[i] && this._fgLife[i] > 0) activeCount++;
+    }
+
+    if (activeCount > 0 || this._hadActiveFgSand) {
+      this._hadActiveFgSand = activeCount > 0;
+      this._fgSandMesh.visible = activeCount > 0;
+      if (activeCount > 0) {
+        this._vCamRight.set(1, 0, 0).applyQuaternion(camQ);
+        this._vCamUp.set(0, 1, 0).applyQuaternion(camQ);
+        for (let i = 0; i < maxF; i++) {
+          const life = this._fgLife[i];
+          const age = this._fgAge[i];
+          if (age >= life || life <= 0) {
+            this._vScale.set(0, 0, 0);
+            this._m4.compose(this._vA.set(0, -500, 0), camQ, this._vScale);
+            this._fgSandMesh.setMatrixAt(i, this._m4);
+            continue;
+          }
+          const nextAge = age + dt;
+          this._fgAge[i] = nextAge;
+          const u = Math.min(1, nextAge / life);
+          const i3 = i * 3;
+          const vx = this._fgVel[i3];
+          const vy = this._fgVel[i3 + 1];
+          const vz = this._fgVel[i3 + 2];
+          this._fgPos[i3] += vx * dt;
+          this._fgPos[i3 + 1] += vy * dt;
+          this._fgPos[i3 + 2] += vz * dt;
+
+          const vScreenX = vx * this._vCamRight.x + vy * this._vCamRight.y + vz * this._vCamRight.z;
+          const vScreenY = vx * this._vCamUp.x + vy * this._vCamUp.y + vz * this._vCamUp.z;
+          const screenSpd = Math.hypot(vScreenX, vScreenY);
+          const velAngle = screenSpd > 0.25 ? Math.atan2(vScreenX, vScreenY) : 0;
+
+          const env = Math.sin(u * Math.PI);
+          const w = this._fgWidth[i] * env;
+          const len = this._fgLen[i] * Math.min(1.6, 0.65 + screenSpd * 0.03) * env;
+          this._vA.set(this._fgPos[i3], this._fgPos[i3 + 1], this._fgPos[i3 + 2]);
+          this._qSpin.setFromAxisAngle(this._vZAxis, -velAngle);
+          this._qAlign.copy(camQ).multiply(this._qSpin);
+          this._vScale.set(w, len, 1);
+          this._m4.compose(this._vA, this._qAlign, this._vScale);
+          this._fgSandMesh.setMatrixAt(i, this._m4);
+        }
+        this._fgSandMesh.instanceMatrix.needsUpdate = true;
+      }
+    }
+  }
+
+  /**
+   * Emits a single Layer 3B on-foot boot golden sand puff / kick grain.
+   */
+  _emitBootSand(x, y, z, vx, vy, vz, life, scale) {
+    const idx = this._bootCursor;
+    this._bootCursor = (this._bootCursor + 1) % this._maxBootSand;
+    const i3 = idx * 3;
+    this._bootPos[i3] = x;
+    this._bootPos[i3 + 1] = y;
+    this._bootPos[i3 + 2] = z;
+    this._bootVel[i3] = vx;
+    this._bootVel[i3 + 1] = vy;
+    this._bootVel[i3 + 2] = vz;
+    this._bootAge[idx] = 0;
+    this._bootLife[idx] = life;
+    this._bootScale[idx] = scale;
+    this._bootSpin[idx] = Math.random() * Math.PI * 2;
+  }
+
+  /**
+   * Updates Layer 3B On-Foot Boot Sand Kicks & Landing Puffs purely from GameState coordinates/velocity
+   * (zero coupling to Nomad mesh or animations!). Makes dunes feel soft and powdery underfoot.
+   * @param {number} dt
+   */
+  _updateBootSand(dt) {
+    if (!this._bootSandMesh) return;
+    const st = this._state;
+    const onFoot =
+      st.leviathanState !== 'RIDING' && st.leviathanState !== 'MOUNTING';
+
+    if (onFoot) {
+      const pos = st.nomadPosition;
+      const vel = st.nomadVelocity;
+      const spd = st.nomadSpeed || Math.hypot(vel.x, vel.z);
+      const grounded = Boolean(st.nomadGrounded);
+      const gY = getSandHeight(pos.x, pos.z);
+      const nearSand = pos.y - gY < 0.75;
+
+      // 1. Crisp jump takeoff sand kick
+      if (this._bootPrevGrounded && !grounded && vel.y > 1.5 && nearSand) {
+        for (let k = 0; k < 8; k++) {
+          const ang = (k / 8) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+          const out = 1.2 + Math.random() * 1.4;
+          this._emitBootSand(
+            pos.x + Math.cos(ang) * 0.24,
+            gY + 0.08,
+            pos.z + Math.sin(ang) * 0.24,
+            Math.cos(ang) * out - vel.x * 0.25,
+            1.6 + Math.random() * 1.4,
+            Math.sin(ang) * out - vel.z * 0.25,
+            0.38 + Math.random() * 0.22,
+            0.28 + Math.random() * 0.18
+          );
+        }
+      }
+
+      // 2. Soft powdery landing impact ring
+      if (!this._bootPrevGrounded && grounded && nearSand) {
+        const impact = Math.min(1.6, Math.max(0.5, Math.abs(this._bootPrevVelY) / 8.5));
+        const count = Math.round(9 + impact * 4);
+        for (let k = 0; k < count; k++) {
+          const ang = (k / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.28;
+          const out = (1.6 + Math.random() * 1.9) * impact;
+          this._emitBootSand(
+            pos.x + Math.cos(ang) * 0.28,
+            gY + 0.09,
+            pos.z + Math.sin(ang) * 0.28,
+            Math.cos(ang) * out,
+            (1.1 + Math.random() * 1.4) * impact,
+            Math.sin(ang) * out,
+            0.44 + Math.random() * 0.28,
+            (0.32 + Math.random() * 0.22) * Math.min(1.35, impact)
+          );
+        }
+      }
+
+      // 3. Stride-paced walking / sprinting boot sand kicks
+      if (grounded && nearSand && spd > 0.75) {
+        const sprintBlend = Math.min(1.0, Math.max(0, (spd - 5.2) / 4.0));
+        const strideLen = 1.08 - sprintBlend * 0.24;
+        this._bootStrideAccum += spd * dt;
+        if (this._bootStrideAccum >= strideLen) {
+          this._bootStrideAccum %= strideLen;
+          this._bootSide = -this._bootSide;
+          const dirX = vel.x / spd;
+          const dirZ = vel.z / spd;
+          const rightX = -dirZ;
+          const rightZ = dirX;
+          const bx = pos.x + rightX * this._bootSide * 0.22;
+          const bz = pos.z + rightZ * this._bootSide * 0.22;
+          const by = getSandHeight(bx, bz) + 0.06;
+
+          const puffs = sprintBlend > 0.4 ? 4 : 3;
+          for (let k = 0; k < puffs; k++) {
+            const kickBack = (1.2 + Math.random() * 1.6) * (0.7 + sprintBlend * 0.75);
+            const kickLat = (Math.random() - 0.5) * 1.2 + this._bootSide * 0.35;
+            this._emitBootSand(
+              bx + (Math.random() - 0.5) * 0.16,
+              by + Math.random() * 0.06,
+              bz + (Math.random() - 0.5) * 0.16,
+              -dirX * kickBack + rightX * kickLat,
+              (1.05 + Math.random() * 1.25) * (0.75 + sprintBlend * 0.6),
+              -dirZ * kickBack + rightZ * kickLat,
+              0.34 + Math.random() * 0.24,
+              (0.2 + Math.random() * 0.16) * (0.85 + sprintBlend * 0.45)
+            );
+          }
+        }
+
+        // Extra fine sand spray while Drift-Stepping
+        if (st.driftStepActive) {
+          this._bootDriftTimer += dt;
+          if (this._bootDriftTimer >= 0.06) {
+            this._bootDriftTimer = 0;
+            this._emitBootSand(
+              pos.x + (Math.random() - 0.5) * 0.32,
+              gY + 0.07,
+              pos.z + (Math.random() - 0.5) * 0.32,
+              -vel.x * 0.28 + (Math.random() - 0.5) * 0.9,
+              0.9 + Math.random() * 0.85,
+              -vel.z * 0.28 + (Math.random() - 0.5) * 0.9,
+              0.36 + Math.random() * 0.2,
+              0.24 + Math.random() * 0.14
+            );
+          }
+        }
+      }
+
+      this._bootPrevGrounded = grounded;
+      this._bootPrevVelY = vel.y;
+    } else {
+      this._bootPrevGrounded = true;
+      this._bootPrevVelY = 0;
+    }
+
+    const maxB = this._maxBootSand;
+    const camQ = st.cameraQuaternion;
+    let activeCount = 0;
+    for (let i = 0; i < maxB; i++) {
+      if (this._bootAge[i] < this._bootLife[i] && this._bootLife[i] > 0) activeCount++;
+    }
+
+    if (activeCount > 0 || this._hadActiveBootSand) {
+      this._hadActiveBootSand = activeCount > 0;
+      this._bootSandMesh.visible = activeCount > 0;
+      if (activeCount > 0) {
+        for (let i = 0; i < maxB; i++) {
+          const life = this._bootLife[i];
+          const age = this._bootAge[i];
+          if (age >= life || life <= 0) {
+            this._vScale.set(0, 0, 0);
+            this._m4.compose(this._vA.set(0, -500, 0), camQ, this._vScale);
+            this._bootSandMesh.setMatrixAt(i, this._m4);
+            continue;
+          }
+          const nextAge = age + dt;
+          this._bootAge[i] = nextAge;
+          const u = Math.min(1, nextAge / life);
+          const i3 = i * 3;
+
+          this._bootVel[i3 + 1] -= 9.8 * dt;
+          const damp = Math.max(0.2, 1 - dt * 2.2);
+          this._bootVel[i3] *= damp;
+          this._bootVel[i3 + 2] *= damp;
+
+          let px = this._bootPos[i3] + this._bootVel[i3] * dt;
+          let py = this._bootPos[i3 + 1] + this._bootVel[i3 + 1] * dt;
+          let pz = this._bootPos[i3 + 2] + this._bootVel[i3 + 2] * dt;
+          const floorY = getSandHeight(px, pz) + 0.04;
+          if (py < floorY) {
+            py = floorY;
+            this._bootVel[i3 + 1] = 0;
+          }
+          this._bootPos[i3] = px;
+          this._bootPos[i3 + 1] = py;
+          this._bootPos[i3 + 2] = pz;
+          this._bootSpin[i] += dt * 1.6;
+
+          const env = (1 - u) * Math.min(1, u * 6.0);
+          const s = this._bootScale[i] * (0.75 + u * 1.15) * env;
+          this._vA.set(px, py, pz);
+          this._qSpin.setFromAxisAngle(this._vZAxis, this._bootSpin[i]);
+          this._qAlign.copy(camQ).multiply(this._qSpin);
+          this._vScale.set(s, s * 0.82, 1);
+          this._m4.compose(this._vA, this._qAlign, this._vScale);
+          this._bootSandMesh.setMatrixAt(i, this._m4);
+        }
+        this._bootSandMesh.instanceMatrix.needsUpdate = true;
+      }
+    }
+  }
+
+  /**
+   * Standard module lifecycle: update(dt).
+   * @param {number} dt
+   */
+  update(dt) {
     if (!this._state || !this._sandMesh) return;
+    const safeDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
 
     this._furrowActiveUniform.value = this._state.furrowActive ? 1.0 : 0.0;
 
@@ -885,6 +1562,9 @@ export class SandFloor {
     }
 
     this._updateWakeBulge();
+    this._updateWakeTsunami();
+    this._updateForegroundSand(safeDt);
+    this._updateBootSand(safeDt);
   }
 
   /**
@@ -896,6 +1576,13 @@ export class SandFloor {
     }
     this._sandGeo?.dispose();
     this._sandMat?.dispose();
+    this._tsunamiGeo?.dispose();
+    this._fgSandGeo?.dispose();
+    this._fgSandMat?.dispose();
+    this._fgSandTex?.dispose();
+    this._bootSandGeo?.dispose();
+    this._bootSandMat?.dispose();
+    this._bootSandTex?.dispose();
     this._textures?.colorMap.dispose();
     this._textures?.bumpMap.dispose();
     this._rockTex?.dispose();

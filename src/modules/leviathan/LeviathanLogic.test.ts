@@ -93,9 +93,21 @@ test('solveSpineChain preserves exact inter-segment spacing and banking roll acr
     assert.ok(Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.z));
   }
 
-  // Banking roll propagates from head down the torso
-  assert.ok(Math.abs(nodes[0].roll) > 0.15, 'head should bank into turn');
-  assert.ok(Math.abs(nodes[10].roll) > 0.1, 'torso should bank along curve');
+  // Stabilized Colossus banking roll (4-7 deg max) keeps the massive side flank upright like a vertical wall
+  assert.ok(
+    Math.abs(nodes[0].roll) > 0.04 && Math.abs(nodes[0].roll) <= 0.125,
+    `head roll should stay stabilized within 4-7 deg (0.04-0.125 rad), got ${nodes[0].roll.toFixed(3)}`
+  );
+  assert.ok(
+    Math.abs(nodes[10].roll) > 0.03 && Math.abs(nodes[10].roll) <= 0.125,
+    `torso roll should propagate cleanly within stabilized cap, got ${nodes[10].roll.toFixed(3)}`
+  );
+  const coreDiameter = computeSegmentRadius(6) * 2;
+  const totalLength = (SEGMENT_COUNT - 1) * SEGMENT_SPACING;
+  assert.ok(
+    SEGMENT_COUNT >= 52 && SEGMENT_COUNT <= 56 && coreDiameter >= 18.0 && coreDiameter <= 20.0 && totalLength >= 190 && totalLength <= 210,
+    `Expected Colossus scale (52-56 rings, 18-20m dia, 190-210m len), got ${SEGMENT_COUNT} rings, ${coreDiameter.toFixed(2)}m dia, ${totalLength.toFixed(1)}m len`
+  );
   assert.ok(
     computeSegmentRadius(0) > computeSegmentRadius(SEGMENT_COUNT - 1) * 3,
     'tail should taper dramatically relative to head'
@@ -492,7 +504,7 @@ test('DriftStepCadence produces irregular beat-pauses, alternating scuffs, and f
   assert.ok(maxSeismic < 0.08, `Drift-Step seismic signature must stay flat (<0.08), got ${maxSeismic}`);
 });
 
-test('BREACHING offsets emergence 16-22m clear of PulseStake and Nomad with zero clipping', () => {
+test('BREACHING offsets emergence 20-32m clear of PulseStake and Nomad with zero clipping', () => {
   const sim = new LeviathanStateMachine({ getSandHeight });
   const nomadX = 0;
   const nomadZ = 14;
@@ -516,12 +528,12 @@ test('BREACHING offsets emergence 16-22m clear of PulseStake and Nomad with zero
 
   assert.equal(sawBreach, true, 'must enter BREACHING state');
   assert.ok(
-    breachDistToStake >= 15.0 && breachDistToStake <= 24.0,
-    `Expected breach 16-22m clear of PulseStake, got ${breachDistToStake.toFixed(2)}m`
+    breachDistToStake >= 20.0 && breachDistToStake <= 32.0,
+    `Expected Colossus breach 20-32m clear of PulseStake, got ${breachDistToStake.toFixed(2)}m`
   );
   assert.ok(
-    breachDistToNomad >= 15.0,
-    `Expected breach well clear of Nomad (>=15m), got ${breachDistToNomad.toFixed(2)}m`
+    breachDistToNomad >= 20.0,
+    `Expected Colossus breach well clear of Nomad (>=20m), got ${breachDistToNomad.toFixed(2)}m`
   );
 });
 
@@ -600,7 +612,7 @@ test('DISMOUNTING keeps Leviathan active until tail tip clears completely beneat
   );
 });
 
-test('High-speed mesa deflection applies controlled speedScrub and keeps all 48 spine rings outside rock radius', () => {
+test('High-speed mesa deflection applies controlled speedScrub and keeps all 54 spine rings outside rock radius', () => {
   const obstacles = [{ x: 0, z: 120, radius: 42 }];
   const nodes = createSpineNodes(SEGMENT_COUNT, SEGMENT_SPACING);
   let yaw = 0;
