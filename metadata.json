@@ -1,0 +1,6 @@
+{
+  "name": "The Erg — Leviathan Gym",
+  "description": "Standalone 3D desert sandbox to summon, grapple, mount, and ride a colossal procedural sand Leviathan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
