@@ -5,20 +5,36 @@ const DUST_POOL = 180;
 
 /**
  * Non-repeating asymmetrical arhythmic Drift-Step cadence table.
- * Alternates unpredictably between short quick shuffles, long low sand-gliding drags,
- * brief hesitant pauses, and wide angled steps so zero periodic seismic beat emerges.
+ * Grounded low sand-skimming stealth: short drag -> long soft glide -> brief pause
+ * so zero periodic seismic beat emerges while staying tightly within reach.
  */
 const DRIFT_PATTERN = [
-  { thresh: 0.15, dur: 0.25, lead: 0.46, arc: 0.065, pause: 0.04 },
-  { thresh: 0.34, dur: 0.56, lead: 0.9, arc: 0.145, pause: 0.19 },
-  { thresh: 0.17, dur: 0.3, lead: 0.52, arc: 0.08, pause: 0.25 },
-  { thresh: 0.31, dur: 0.49, lead: 0.84, arc: 0.175, pause: 0.06 },
-  { thresh: 0.14, dur: 0.24, lead: 0.44, arc: 0.055, pause: 0.15 },
-  { thresh: 0.36, dur: 0.61, lead: 0.94, arc: 0.155, pause: 0.22 },
-  { thresh: 0.21, dur: 0.33, lead: 0.64, arc: 0.105, pause: 0.05 },
-  { thresh: 0.28, dur: 0.44, lead: 0.78, arc: 0.16, pause: 0.27 },
-  { thresh: 0.16, dur: 0.27, lead: 0.5, arc: 0.075, pause: 0.08 },
+  { thresh: 0.14, dur: 0.24, arc: 0.018, pause: 0.05 },
+  { thresh: 0.27, dur: 0.44, arc: 0.032, pause: 0.18 },
+  { thresh: 0.16, dur: 0.28, arc: 0.02, pause: 0.22 },
+  { thresh: 0.25, dur: 0.38, arc: 0.036, pause: 0.06 },
+  { thresh: 0.15, dur: 0.23, arc: 0.016, pause: 0.14 },
+  { thresh: 0.28, dur: 0.46, arc: 0.03, pause: 0.2 },
+  { thresh: 0.19, dur: 0.31, arc: 0.024, pause: 0.05 },
+  { thresh: 0.24, dur: 0.36, arc: 0.034, pause: 0.24 },
+  { thresh: 0.15, dur: 0.26, arc: 0.018, pause: 0.08 },
 ];
+
+const DEG2RAD = Math.PI / 180;
+
+/**
+ * Soft anatomical joint limit helper (from threejs-character-animation/assets/locomotion/limits.js).
+ * Eases smoothly into clinical joint boundaries over `softRad` (default ~4 deg) so joints never snap.
+ */
+function softLimit(valRad, minRad, maxRad, softRad = 4 * DEG2RAD) {
+  if (valRad > maxRad - softRad) {
+    return maxRad - softRad * Math.exp((maxRad - softRad - valRad) / softRad);
+  }
+  if (valRad < minRad + softRad) {
+    return minRad + softRad * Math.exp((valRad - minRad - softRad) / softRad);
+  }
+  return valRad;
+}
 
 /**
  * Lightweight pre-allocated zero-GC second-order damped spring (position + velocity).
@@ -260,21 +276,23 @@ export class NomadLogic {
     this._dustSize = new Float32Array(DUST_POOL);
     this._dustSpin = new Float32Array(DUST_POOL);
 
-    // Pre-allocated Second-Order Springs (weight, inertia, overshoot — zero GC!)
-    this._spPelvisDrop = new Spring1D(175, 20, 0);
-    this._spPelvisSwayX = new Spring1D(115, 17, 0);
-    this._spPelvisRoll = new Spring1D(135, 18, 0);
-    this._spPelvisYaw = new Spring1D(145, 19, 0);
-    this._spSpinePitch = new Spring1D(120, 16, 0);
-    this._spSpineRoll = new Spring1D(105, 15, 0);
-    this._spSpineYaw = new Spring1D(130, 17, 0);
-    this._spHeadYaw = new Spring1D(95, 15, 0);
-    this._spArmL = new Spring1D(125, 15, 0);
-    this._spArmR = new Spring1D(125, 15, 0);
-    this._spArmOutL = new Spring1D(110, 16, -0.11);
-    this._spArmOutR = new Spring1D(110, 16, 0.11);
-    this._spElbowL = new Spring1D(150, 18, 0.22);
-    this._spElbowR = new Spring1D(150, 18, 0.22);
+    // Pre-allocated Second-Order Springs (stoic weight, momentum, zero GC!)
+    this._spPelvisDrop = new Spring1D(190, 24, 0.026);
+    this._spPelvisSwayX = new Spring1D(140, 21, 0);
+    this._spPelvisRoll = new Spring1D(155, 22, 0);
+    this._spPelvisYaw = new Spring1D(160, 22, 0);
+    this._spSpinePitch = new Spring1D(145, 20, -0.03);
+    this._spSpineRoll = new Spring1D(135, 19, 0);
+    this._spSpineYaw = new Spring1D(150, 20, 0);
+    this._spHeadYaw = new Spring1D(110, 17, 0);
+    this._spArmL = new Spring1D(145, 18, 0);
+    this._spArmR = new Spring1D(145, 18, 0);
+    this._spArmOutL = new Spring1D(130, 19, -0.06);
+    this._spArmOutR = new Spring1D(130, 19, 0.06);
+    this._spArmYawL = new Spring1D(135, 19, 0);
+    this._spArmYawR = new Spring1D(135, 19, 0);
+    this._spElbowL = new Spring1D(165, 20, 0.18);
+    this._spElbowR = new Spring1D(165, 20, 0.18);
 
     this._breathTime = 0;
 
@@ -443,9 +461,9 @@ export class NomadLogic {
 
   /**
    * Atomically locks both feet onto the exact sand surface at the Nomad's current stance
-   * (called on reset, landing from jump, or exiting slide/kneel — zero discontinuity pop!).
+   * (solid parallel athletic stance width ~0.23m — zero midline crossing or pop!).
    */
-  _snapFeetToCurrentStance(lLat = -0.122, rLat = 0.122, lFwd = 0.04, rFwd = -0.03) {
+  _snapFeetToCurrentStance(lLat = -0.116, rLat = 0.116, lFwd = 0.03, rFwd = -0.025) {
     const rightX = Math.cos(this._yaw);
     const rightZ = -Math.sin(this._yaw);
     const fwdX = -Math.sin(this._yaw);
@@ -517,20 +535,22 @@ export class NomadLogic {
     this._stakeActionTime = 0;
 
     // Reset all second-order springs cleanly
-    this._spPelvisDrop.reset(0);
+    this._spPelvisDrop.reset(0.026);
     this._spPelvisSwayX.reset(0);
     this._spPelvisRoll.reset(0);
     this._spPelvisYaw.reset(0);
-    this._spSpinePitch.reset(0);
+    this._spSpinePitch.reset(-0.03);
     this._spSpineRoll.reset(0);
     this._spSpineYaw.reset(0);
     this._spHeadYaw.reset(0);
     this._spArmL.reset(0);
     this._spArmR.reset(0);
-    this._spArmOutL.reset(-0.11);
-    this._spArmOutR.reset(0.11);
-    this._spElbowL.reset(0.22);
-    this._spElbowR.reset(0.22);
+    this._spArmOutL.reset(-0.06);
+    this._spArmOutR.reset(0.06);
+    this._spArmYawL.reset(0);
+    this._spArmYawR.reset(0);
+    this._spElbowL.reset(0.18);
+    this._spElbowR.reset(0.18);
 
     this._snapFeetToCurrentStance();
 
@@ -657,30 +677,38 @@ export class NomadLogic {
   }
 
   /**
-   * Analytic 2-bone leg IK solver in NomadRoot local space (zero GC).
-   * Aligns thigh, shin, and boot sole flush onto sloped dune normal plus natural foot-roll pitch.
+   * Analytic 2-bone leg IK solver in NomadRoot local space with clinical anatomical joint limits
+   * (from threejs-character-animation/assets/locomotion/limits.js — zero hyperextension, zero GC).
    */
   _solveLegIK(side, footLocalTarget, worldNormal, pelvisPitch, pelvisRoll, footRollPitch) {
     const cfg = this._rig.ikConfig;
     const bones = this._rig.bones;
     const pelvis = bones.pelvis;
     const hipOff = side === 'L' ? cfg.hipLocalL : cfg.hipLocalR;
+    const sideSign = side === 'L' ? -1 : 1;
 
     const hx = pelvis.position.x + hipOff.x;
     const hy = pelvis.position.y + hipOff.y;
     const hz = pelvis.position.z + hipOff.z;
 
-    const dx = footLocalTarget.x - hx;
+    // Enforce solid parallel leg tracks: foot target never crosses midline into opposite leg!
+    const safeFootX =
+      sideSign < 0
+        ? Math.min(-0.082, footLocalTarget.x)
+        : Math.max(0.082, footLocalTarget.x);
+
+    const dx = safeFootX - hx;
     const dy = footLocalTarget.y - hy;
     const dz = footLocalTarget.z - hz;
 
     const L1 = cfg.thighLen;
     const L2 = cfg.shinLen;
-    const maxReach = L1 + L2 - 0.005;
+    // Keep a minimum athletic micro-bend (never hyperextend to a rigid straight rod!)
+    const maxReach = L1 + L2 - 0.012;
     const rawDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const D = Math.max(0.14, Math.min(maxReach, rawDist));
+    const D = Math.max(0.18, Math.min(maxReach, rawDist));
 
-    const downLen = Math.max(0.05, Math.sqrt(dy * dy + dz * dz));
+    const downLen = Math.max(0.08, Math.sqrt(dy * dy + dz * dz));
     const hipRoll = Math.atan2(dx, downLen);
     const basePitch = Math.atan2(-dz, -dy);
 
@@ -696,10 +724,13 @@ export class NomadLogic {
       -1.0,
       1.0
     );
-    const kneeFlex = Math.PI - Math.acos(cosKneeInt);
+    const rawKneeFlex = Math.PI - Math.acos(cosKneeInt);
 
-    const thighPitch = basePitch + hipOffset - pelvisPitch;
-    const thighRoll = hipRoll - pelvisRoll;
+    // Apply soft anatomical joint limits (CDC/AAOS clinical bounds from limits.js)
+    const kneeFlex = softLimit(rawKneeFlex, 5 * DEG2RAD, 134 * DEG2RAD);
+    const rawThighPitch = basePitch + hipOffset - pelvisPitch;
+    const thighPitch = softLimit(rawThighPitch, -24 * DEG2RAD, 118 * DEG2RAD);
+    const thighRoll = softLimit(hipRoll - pelvisRoll, -16 * DEG2RAD, 20 * DEG2RAD);
     const shinPitch = -kneeFlex;
 
     const thighBone = bones[`thigh${side}`];
@@ -710,14 +741,14 @@ export class NomadLogic {
     shinBone.rotation.set(shinPitch, 0, 0);
 
     this._vTmpB.copy(worldNormal).applyQuaternion(this._qInvYaw);
-    const slopePitch = Math.atan2(this._vTmpB.z, Math.max(0.15, this._vTmpB.y));
-    const slopeRoll = Math.atan2(-this._vTmpB.x, Math.max(0.15, this._vTmpB.y));
+    const slopePitch = Math.atan2(this._vTmpB.z, Math.max(0.2, this._vTmpB.y));
+    const slopeRoll = Math.atan2(-this._vTmpB.x, Math.max(0.2, this._vTmpB.y));
 
-    footBone.rotation.set(
-      slopePitch + footRollPitch - (pelvisPitch + thighPitch + shinPitch),
-      0,
-      slopeRoll - (pelvisRoll + thighRoll)
-    );
+    const rawAnklePitch = slopePitch + footRollPitch - (pelvisPitch + thighPitch + shinPitch);
+    const anklePitch = softLimit(rawAnklePitch, -46 * DEG2RAD, 28 * DEG2RAD);
+    const ankleRoll = softLimit(slopeRoll - (pelvisRoll + thighRoll), -18 * DEG2RAD, 18 * DEG2RAD);
+
+    footBone.rotation.set(anklePitch, 0, ankleRoll);
 
     return thighPitch;
   }
@@ -901,7 +932,8 @@ export class NomadLogic {
         );
       }
     } else {
-      const maxSpeed = this._driftStepActive ? 2.35 : wantSprint ? 7.65 : 3.95;
+      // Heavy, deliberate desert-wanderer walk (~3.45 m/s), grounded stealth Drift-Step (~2.15 m/s), athletic sprint (~7.45 m/s)
+      const maxSpeed = this._driftStepActive ? 2.15 : wantSprint ? 7.45 : 3.45;
       const accel = this._grounded ? (this._driftStepActive ? 9.5 : 14.5) : 5.2;
 
       if (hasMoveInput) {
@@ -912,9 +944,9 @@ export class NomadLogic {
         this._vel.z += (targetVz - this._vel.z) * blend;
 
         const targetYaw = Math.atan2(-this._vMoveWish.x, -this._vMoveWish.z);
-        this._rotateYawToward(targetYaw, (wantSprint ? 10.5 : 9.0) * safeDt);
+        this._rotateYawToward(targetYaw, (wantSprint ? 10.5 : 8.8) * safeDt);
       } else {
-        const stopRate = this._grounded ? 11.5 : 1.4;
+        const stopRate = this._grounded ? 12.0 : 1.4;
         const damp = Math.exp(-stopRate * safeDt);
         this._vel.x *= damp;
         this._vel.z *= damp;
@@ -922,7 +954,7 @@ export class NomadLogic {
       }
     }
 
-    // 4. Expressive 4-Phase Jump State Machine (Anticipation ~0.08s -> Launch/Ascent -> Apex/Descent -> Cushioned Landing)
+    // 4. Physical 4-Phase Jump State Machine (Crisp 0.06s Takeoff Push -> Athletic Ascent -> Descent -> Heavy Cushioned Landing)
     if (
       wantJump &&
       this._grounded &&
@@ -932,19 +964,19 @@ export class NomadLogic {
       this._jumpPhase = 'ANTICIPATION';
       this._jumpPhaseTime = 0;
       this._sliding = false;
-      // Lead knee matches whichever foot is currently further back (natural athletic drive!)
+      // Lead knee drives from whichever foot is currently trailing
       const fwdX = -Math.sin(this._yaw);
       const fwdZ = -Math.cos(this._yaw);
       const lRel = (this._footL.plantedWorld.x - this._pos.x) * fwdX + (this._footL.plantedWorld.z - this._pos.z) * fwdZ;
       const rRel = (this._footR.plantedWorld.x - this._pos.x) * fwdX + (this._footR.plantedWorld.z - this._pos.z) * fwdZ;
       this._jumpLeadSide = lRel <= rRel ? -1 : 1;
-      // Brief crisp spring crouch impulse for anticipation
-      this._spPelvisDrop.velocity += 2.2;
+      // Crisp brief crouch push impulse
+      this._spPelvisDrop.velocity += 1.65;
     }
 
     if (this._jumpPhase === 'ANTICIPATION') {
       this._jumpPhaseTime += safeDt;
-      if (this._jumpPhaseTime >= 0.08) {
+      if (this._jumpPhaseTime >= 0.06) {
         // Launch!
         this._grounded = false;
         this._sliding = false;
@@ -952,13 +984,13 @@ export class NomadLogic {
         this._airTime = 0;
         this._jumpPhase = 'ASCENT';
         this._jumpPhaseTime = 0;
-        this._spPelvisDrop.velocity = -2.4; // Crisp upward extension launch!
+        this._spPelvisDrop.velocity = -2.2;
         this._emitFootstepBurst(this._pos.x, this._pos.z, 0.95, false);
         this._events.emit('nomad:jump');
       }
     } else if (this._jumpPhase === 'LANDING') {
       this._jumpPhaseTime += safeDt;
-      if (this._jumpPhaseTime >= 0.32) {
+      if (this._jumpPhaseTime >= 0.28) {
         this._jumpPhase = 'NONE';
       }
     }
@@ -1019,14 +1051,14 @@ export class NomadLogic {
         this._jumpPhase = 'LANDING';
         this._jumpPhaseTime = 0;
 
-        // Lock both feet cleanly onto landing sand spots (zero post-landing foot slide!)
-        this._snapFeetToCurrentStance(-0.138, 0.138, 0.06, -0.05);
+        // Lock both feet cleanly on parallel landing tracks (zero post-landing foot slide!)
+        this._snapFeetToCurrentStance(-0.125, 0.125, 0.05, -0.04);
 
-        // Velocity-scaled deep cushioned sand landing absorption via second-order springs!
-        const impactNorm = THREE.MathUtils.clamp(impactSpeed / 9.0, 0.3, 1.35);
-        this._spPelvisDrop.velocity += 2.15 * impactNorm;
-        this._spSpinePitch.velocity -= 3.2 * impactNorm;
-        this._landingArmDip = Math.min(1.0, impactNorm * 0.85);
+        // Heavy cushioned knee-flex sand landing absorption via second-order springs!
+        const impactNorm = THREE.MathUtils.clamp(impactSpeed / 8.5, 0.35, 1.35);
+        this._spPelvisDrop.velocity += 2.35 * impactNorm;
+        this._spSpinePitch.velocity -= 2.4 * impactNorm;
+        this._landingArmDip = Math.min(1.0, impactNorm * 0.8);
 
         this._emitLandingRing(impactSpeed);
         this._seismic = Math.min(1.0, this._seismic + Math.min(0.45, impactSpeed * 0.045));
@@ -1216,9 +1248,9 @@ export class NomadLogic {
   }
 
   /**
-   * Computes a touchdown-time velocity-predicted world landing point on the dune surface.
-   * Targets are positioned & clamped relative to the FUTURE pelvis position at touchdown
-   * so every heel-strike lands athletically ahead of the body and glides beneath it with 0.000m slide.
+   * Computes a grounded, parallel-track velocity-predicted world landing point on the dune surface.
+   * Keeps stride compact (~0.38-0.44m walk), parallel (never crossing midline), and strictly
+   * inside natural anatomical reach so knees bend naturally without scissor splits.
    */
   _beginFootStep(foot, sideSign, planarSpeed, walkNorm, sprintNorm, isSettle) {
     const rightX = Math.cos(this._yaw);
@@ -1226,37 +1258,39 @@ export class NomadLogic {
     const fwdX = -Math.sin(this._yaw);
     const fwdZ = -Math.cos(this._yaw);
 
-    const isDrift = this._driftStepActive && !isSettle && planarSpeed > 0.25;
-    let dur = 0.26;
+    const isDrift = this._driftStepActive && !isSettle && planarSpeed > 0.22;
+    let dur = 0.25;
     let landingLead = 0.0;
     let lateralArc = 0.0;
-    let stanceW = 0.122 + sprintNorm * 0.016 + this._hooksBlend * 0.045;
+    // Solid grounded athletic stance width (~0.23m hip spacing; slightly wider in Drift-Step/Hooks)
+    const stanceW = isDrift
+      ? 0.132
+      : 0.116 + sprintNorm * 0.006 + this._hooksBlend * 0.022;
 
     if (isDrift) {
       const pat = DRIFT_PATTERN[this._driftPatternIdx];
       this._driftPatternIdx = (this._driftPatternIdx + 1) % DRIFT_PATTERN.length;
       this._driftPauseTimer = pat.pause;
       this._driftSideBias = sideSign;
-      dur = THREE.MathUtils.clamp(pat.dur * 0.72, 0.18, 0.42);
-      landingLead = THREE.MathUtils.clamp(planarSpeed * dur * 0.42, 0.1, 0.26);
+      dur = THREE.MathUtils.clamp(pat.dur * 0.78, 0.18, 0.36);
+      landingLead = THREE.MathUtils.clamp(planarSpeed * dur * 0.38, 0.08, 0.22);
       lateralArc = pat.arc;
-      stanceW = 0.148;
     } else if (isSettle) {
-      dur = 0.23;
+      dur = 0.22;
       landingLead = 0;
     } else {
-      // Speed-matched bipedal cadence: foot lands ahead of future pelvis & rolls under it smoothly
-      const idealStrideLen = THREE.MathUtils.lerp(0.68, 1.08, sprintNorm);
+      // Measured, heavy desert-wanderer walk (~0.40m per step) -> athletic sprint (~0.56m per step)
+      const stepSpan = THREE.MathUtils.lerp(0.42, 0.62, sprintNorm);
       dur = THREE.MathUtils.clamp(
-        idealStrideLen / Math.max(1.8, planarSpeed),
-        0.145,
-        0.29
+        stepSpan / Math.max(1.4, planarSpeed),
+        0.135,
+        0.26
       );
-      landingLead = THREE.MathUtils.clamp(planarSpeed * dur * 0.36, 0.12, 0.34);
+      landingLead = THREE.MathUtils.clamp(stepSpan * 0.48, 0.12, 0.3);
     }
 
-    const idleFwd = isSettle ? (sideSign < 0 ? 0.04 : -0.03) : 0;
-    // Future body center at the exact moment this swing finishes (p = 1.0)
+    const idleFwd = isSettle ? (sideSign < 0 ? 0.03 : -0.025) : 0;
+    // Future body center at exact touchdown (p = 1.0)
     const futureX = this._pos.x + this._vel.x * dur;
     const futureZ = this._pos.z + this._vel.z * dur;
     const velDirX = planarSpeed > 0.2 ? this._vel.x / planarSpeed : fwdX;
@@ -1265,10 +1299,23 @@ export class NomadLogic {
     let tx = futureX + velDirX * landingLead + rightX * (sideSign * stanceW) + fwdX * idleFwd;
     let tz = futureZ + velDirZ * landingLead + rightZ * (sideSign * stanceW) + fwdZ * idleFwd;
 
-    // Clamp target relative to FUTURE pelvis position so legs stay cleanly inside anatomical reach at touchdown!
+    // Enforce strict parallel-track corridor relative to future pelvis (zero midline crossing!)
+    const relRight = (tx - futureX) * rightX + (tz - futureZ) * rightZ;
+    const minSide = 0.095;
+    if (sideSign < 0 && relRight > -minSide) {
+      const fix = -minSide - relRight;
+      tx += rightX * fix;
+      tz += rightZ * fix;
+    } else if (sideSign > 0 && relRight < minSide) {
+      const fix = minSide - relRight;
+      tx += rightX * fix;
+      tz += rightZ * fix;
+    }
+
+    // Clamp forward/radial target tightly inside anatomical touchdown reach (<= 0.36m)
     const offX = tx - futureX;
     const offZ = tz - futureZ;
-    const maxTouchdownReach = isDrift ? 0.34 : THREE.MathUtils.lerp(0.38, 0.44, sprintNorm);
+    const maxTouchdownReach = isDrift ? 0.28 : THREE.MathUtils.lerp(0.32, 0.38, sprintNorm);
     const offLen = Math.hypot(offX, offZ);
     if (offLen > maxTouchdownReach && offLen > 1e-4) {
       const sc = maxTouchdownReach / offLen;
@@ -1289,22 +1336,23 @@ export class NomadLogic {
     foot.stepTargetWorld.set(tx, ty, tz);
 
     if (isDrift) {
-      // Unmistakable low sand-gliding stealth skim (~0.036-0.052m max lift even uphill!)
-      foot.stepLiftHeight = Math.min(0.052, 0.034 + climbDelta * 0.12);
+      // Unmistakable low grounded sand-skim (~0.028-0.038m lift, zero hopping!)
+      foot.stepLiftHeight = Math.min(0.038, 0.028 + climbDelta * 0.1);
     } else if (isSettle) {
-      foot.stepLiftHeight = 0.065 + climbDelta * 0.35;
+      foot.stepLiftHeight = 0.055 + climbDelta * 0.25;
     } else {
+      // Walk: low grounded ~0.08m clearance; Sprint: compact athletic ~0.18m knee drive
       foot.stepLiftHeight =
-        THREE.MathUtils.lerp(0.088, 0.21, sprintNorm) * (0.45 + 0.55 * walkNorm) +
-        climbDelta * 0.46;
+        THREE.MathUtils.lerp(0.078, 0.185, sprintNorm) * (0.55 + 0.45 * walkNorm) +
+        climbDelta * 0.38;
     }
 
     this._lastSteppedSide = sideSign;
   }
 
   /**
-   * Advances world-space foot-locking, predictive step triggering, cubic/parabolic swing arcs,
-   * foot-roll modulation, and exact touchdown footprint/dust/impulse events (zero GC).
+   * Advances world-space foot-locking with strict <=0.42m lag clamp, parallel non-crossing tracks,
+   * natural trailing knee-fold swing arcs, and exact touchdown footprint/dust events (zero GC).
    */
   _updateWorldSpaceFeet(dt, planarSpeed, walkNorm, sprintNorm, wantSprint) {
     if (!this._feetInitialized) {
@@ -1321,52 +1369,53 @@ export class NomadLogic {
     }
 
     const stanceW = this._driftStepActive
-      ? 0.148
-      : 0.122 + sprintNorm * 0.016 + this._hooksBlend * 0.048;
-    const isIdle = planarSpeed < 0.22;
-    const lIdleFwd = isIdle ? 0.04 + this._hooksBlend * 0.12 : 0;
-    const rIdleFwd = isIdle ? -0.03 - this._hooksBlend * 0.12 : 0;
+      ? 0.132
+      : 0.116 + sprintNorm * 0.006 + this._hooksBlend * 0.024;
+    const isIdle = planarSpeed < 0.2;
+    const lIdleFwd = isIdle ? 0.03 + this._hooksBlend * 0.08 : 0;
+    const rIdleFwd = isIdle ? -0.025 - this._hooksBlend * 0.08 : 0;
 
-    // Ideal rest positions in world XZ
+    // Ideal rest positions on parallel hip tracks
     const idealLX = this._pos.x - rightX * stanceW + fwdX * lIdleFwd;
     const idealLZ = this._pos.z - rightZ * stanceW + fwdZ * lIdleFwd;
     const idealRX = this._pos.x + rightX * stanceW + fwdX * rIdleFwd;
     const idealRZ = this._pos.z + rightZ * stanceW + fwdZ * rIdleFwd;
 
-    // Measure distance & yaw drift for planted feet
     const distL = Math.hypot(idealLX - this._footL.plantedWorld.x, idealLZ - this._footL.plantedWorld.z);
     const distR = Math.hypot(idealRX - this._footR.plantedWorld.x, idealRZ - this._footR.plantedWorld.z);
     const yawErrL = Math.abs(wrapAngle(this._yaw - this._footL.plantedYaw));
     const yawErrR = Math.abs(wrapAngle(this._yaw - this._footR.plantedYaw));
 
-    // Stride trigger threshold (irregular for Drift-Step, speed-scaled for Walk/Sprint)
+    // Compact grounded stride thresholds so feet always release before legs lock into scissors
     const driftPat = DRIFT_PATTERN[this._driftPatternIdx];
     const baseThresh = this._driftStepActive
       ? driftPat.thresh
       : isIdle
-        ? 0.19
-        : THREE.MathUtils.lerp(0.22, 0.34, sprintNorm);
-    const yawThresh = isIdle ? 0.56 : 0.72;
+        ? 0.16
+        : THREE.MathUtils.lerp(0.2, 0.28, sprintNorm);
+    const yawThresh = isIdle ? 0.5 : 0.65;
 
-    // Trigger steps cleanly: strictly one foot at a time during Walk/Drift-Step, brief flight overlap in Sprint!
-    const allowSprintOverlap = sprintNorm > 0.4 && !this._driftStepActive;
-    const overlapProgress = THREE.MathUtils.lerp(0.76, 0.55, sprintNorm);
+    // One foot at a time in Walk/Drift-Step; controlled flight overlap in Sprint;
+    // EMERGENCY RELEASE if any planted foot approaches the strict 0.39m lag ceiling!
+    const allowSprintOverlap = sprintNorm > 0.35 && !this._driftStepActive;
+    const overlapProgress = THREE.MathUtils.lerp(0.76, 0.52, sprintNorm);
+    const urgentL = !this._footL.isStepping && distL > 0.38;
+    const urgentR = !this._footR.isStepping && distR > 0.38;
+
     const canStepL =
       !this._footL.isStepping &&
-      (!this._footR.isStepping || (allowSprintOverlap && this._footR.stepProgress >= overlapProgress));
+      (urgentL || !this._footR.isStepping || (allowSprintOverlap && this._footR.stepProgress >= overlapProgress));
     const canStepR =
       !this._footR.isStepping &&
-      (!this._footL.isStepping || (allowSprintOverlap && this._footL.stepProgress >= overlapProgress));
+      (urgentR || !this._footL.isStepping || (allowSprintOverlap && this._footL.stepProgress >= overlapProgress));
 
-    // Respect Drift-Step irregular hesitation pauses unless foot stretches too far (> 0.34m)
     const driftReady = !this._driftStepActive || this._driftPauseTimer <= 0;
 
-    const wantL = canStepL && (distL > (driftReady ? baseThresh : 0.34) || yawErrL > yawThresh);
-    const wantR = canStepR && (distR > (driftReady ? baseThresh : 0.34) || yawErrR > yawThresh);
+    const wantL = canStepL && (distL > (driftReady ? baseThresh : 0.32) || yawErrL > yawThresh || urgentL);
+    const wantR = canStepR && (distR > (driftReady ? baseThresh : 0.32) || yawErrR > yawThresh || urgentR);
 
     if (wantL && wantR) {
-      // Pick the foot with larger stride error (or alternate cleanly on tie)
-      if (distL > distR + 0.02 || (Math.abs(distL - distR) <= 0.02 && this._lastSteppedSide > 0)) {
+      if (distL > distR + 0.015 || (Math.abs(distL - distR) <= 0.015 && this._lastSteppedSide > 0)) {
         this._beginFootStep(this._footL, -1, planarSpeed, walkNorm, sprintNorm, isIdle);
       } else {
         this._beginFootStep(this._footR, 1, planarSpeed, walkNorm, sprintNorm, isIdle);
@@ -1377,35 +1426,74 @@ export class NomadLogic {
       this._beginFootStep(this._footR, 1, planarSpeed, walkNorm, sprintNorm, isIdle);
     }
 
-    // Evaluate Left & Right foot positions (locked stance OR expressive swing arc)
-    this._stepOrLockFoot(this._footL, -1, dt, planarSpeed, sprintNorm, wantSprint, rightX, rightZ, fwdX, fwdZ);
-    this._stepOrLockFoot(this._footR, 1, dt, planarSpeed, sprintNorm, wantSprint, rightX, rightZ, fwdX, fwdZ);
+    this._stepOrLockFoot(
+      this._footL,
+      -1,
+      dt,
+      planarSpeed,
+      sprintNorm,
+      wantSprint,
+      rightX,
+      rightZ,
+      fwdX,
+      fwdZ,
+      idealLX,
+      idealLZ
+    );
+    this._stepOrLockFoot(
+      this._footR,
+      1,
+      dt,
+      planarSpeed,
+      sprintNorm,
+      wantSprint,
+      rightX,
+      rightZ,
+      fwdX,
+      fwdZ,
+      idealRX,
+      idealRZ
+    );
   }
 
-  _stepOrLockFoot(foot, sideSign, dt, planarSpeed, sprintNorm, wantSprint, rightX, rightZ, fwdX, fwdZ) {
+  _stepOrLockFoot(
+    foot,
+    sideSign,
+    dt,
+    planarSpeed,
+    sprintNorm,
+    wantSprint,
+    rightX,
+    rightZ,
+    fwdX,
+    fwdZ,
+    idealX,
+    idealZ
+  ) {
     if (!foot.isStepping) {
-      // STANCE FOOT: strictly locked in world XZ (zero sliding!), track exact sand Y
+      // STANCE FOOT: locked in world XZ on sand, with strict <= 0.42m maximum lag clamp
+      // so a foot can NEVER get tangled behind or yank the leg into a scissor split!
+      const lagX = foot.plantedWorld.x - idealX;
+      const lagZ = foot.plantedWorld.z - idealZ;
+      const lagDistSq = lagX * lagX + lagZ * lagZ;
+      const maxLag = 0.42;
+      if (lagDistSq > maxLag * maxLag) {
+        const sc = maxLag / Math.sqrt(lagDistSq);
+        foot.plantedWorld.x = idealX + lagX * sc;
+        foot.plantedWorld.z = idealZ + lagZ * sc;
+        this._state.getSandNormal(foot.plantedWorld.x, foot.plantedWorld.z, foot.plantedNormal);
+      }
+
       const curSandY = this._state.getDisplacedSandHeight(foot.plantedWorld.x, foot.plantedWorld.z);
       foot.plantedWorld.y = curSandY;
       foot.stepCurrentWorld.copy(foot.plantedWorld);
       foot.stepNormal.copy(foot.plantedNormal);
 
-      // Subtle heel-peel / toe-off roll as body advances forward past the planted foot
+      // Subtle grounded heel-peel / toe-off roll as body advances over planted boot
       const relFwd =
         (foot.plantedWorld.x - this._pos.x) * fwdX + (foot.plantedWorld.z - this._pos.z) * fwdZ;
-      const toeOff = relFwd < -0.09 ? THREE.MathUtils.clamp((-relFwd - 0.09) * 1.15, 0, 0.34) : 0;
-      foot.footRollPitch += (toeOff - foot.footRollPitch) * (1.0 - Math.exp(-16.0 * dt));
-
-      // Hard safety anti-teleport guard (only if body teleported > 1.5m away)
-      const dx = foot.plantedWorld.x - this._pos.x;
-      const dz = foot.plantedWorld.z - this._pos.z;
-      if (dx * dx + dz * dz > 2.25) {
-        const rx = this._pos.x + rightX * sideSign * 0.125;
-        const rz = this._pos.z + rightZ * sideSign * 0.125;
-        foot.plantedWorld.set(rx, this._state.getDisplacedSandHeight(rx, rz), rz);
-        this._state.getSandNormal(rx, rz, foot.plantedNormal);
-        foot.stepCurrentWorld.copy(foot.plantedWorld);
-      }
+      const toeOff = relFwd < -0.07 ? THREE.MathUtils.clamp((-relFwd - 0.07) * 1.25, 0, 0.36) : 0;
+      foot.footRollPitch += (toeOff - foot.footRollPitch) * (1.0 - Math.exp(-18.0 * dt));
       return;
     }
 
@@ -1413,23 +1501,23 @@ export class NomadLogic {
     foot.stepProgress = Math.min(1.0, foot.stepProgress + dt / Math.max(0.08, foot.stepDuration));
     const p = foot.stepProgress;
 
-    // Gentle early-swing target refinement (first 38%) relative to remaining future pelvis position
-    if (p < 0.38 && planarSpeed > 0.35) {
-      const stanceW = foot.isDriftStep ? 0.148 : 0.122 + sprintNorm * 0.016;
+    // Early-swing target refinement (first 36%) relative to remaining future pelvis position
+    if (p < 0.36 && planarSpeed > 0.3) {
+      const stanceW = foot.isDriftStep ? 0.132 : 0.116 + sprintNorm * 0.006;
       const remainTime = (1.0 - p) * foot.stepDuration;
       const futureX = this._pos.x + this._vel.x * remainTime;
       const futureZ = this._pos.z + this._vel.z * remainTime;
       const velDirX = this._vel.x / planarSpeed;
       const velDirZ = this._vel.z / planarSpeed;
       const lead = foot.isDriftStep
-        ? THREE.MathUtils.clamp(planarSpeed * foot.stepDuration * 0.42, 0.1, 0.26)
-        : THREE.MathUtils.clamp(planarSpeed * foot.stepDuration * 0.36, 0.12, 0.34);
+        ? THREE.MathUtils.clamp(planarSpeed * foot.stepDuration * 0.38, 0.08, 0.22)
+        : THREE.MathUtils.clamp(THREE.MathUtils.lerp(0.42, 0.62, sprintNorm) * 0.48, 0.12, 0.3);
 
       let tx = futureX + velDirX * lead + rightX * (sideSign * stanceW);
       let tz = futureZ + velDirZ * lead + rightZ * (sideSign * stanceW);
       const ox = tx - futureX;
       const oz = tz - futureZ;
-      const maxR = foot.isDriftStep ? 0.34 : THREE.MathUtils.lerp(0.38, 0.44, sprintNorm);
+      const maxR = foot.isDriftStep ? 0.28 : THREE.MathUtils.lerp(0.32, 0.38, sprintNorm);
       const olen = Math.hypot(ox, oz);
       if (olen > maxR && olen > 1e-4) {
         tx = futureX + (ox / olen) * maxR;
@@ -1442,16 +1530,22 @@ export class NomadLogic {
       foot.stepTargetWorld.y = ty;
     }
 
-    // Cubic ease-in-out XZ trajectory + optional outward curved sand-gliding arc for Drift-Step
+    // Smooth forward swing XZ curve with slight early trailing fold (ensures clear 35-45 deg trailing knee bend!)
+    // Using a gently delayed S-curve early in swing lets the knee fold cleanly as the foot lifts off behind the hip.
     const s = p * p * (3.0 - 2.0 * p);
+    const trailLag = foot.isDriftStep ? 0.0 : Math.sin(p * Math.PI) * (1.0 - p) * (0.065 + sprintNorm * 0.085);
     const arcOut = Math.sin(p * Math.PI) * foot.stepLateralArc * sideSign;
     const cx =
-      THREE.MathUtils.lerp(foot.stepStartWorld.x, foot.stepTargetWorld.x, s) + rightX * arcOut;
+      THREE.MathUtils.lerp(foot.stepStartWorld.x, foot.stepTargetWorld.x, s) +
+      rightX * arcOut -
+      fwdX * trailLag;
     const cz =
-      THREE.MathUtils.lerp(foot.stepStartWorld.z, foot.stepTargetWorld.z, s) + rightZ * arcOut;
+      THREE.MathUtils.lerp(foot.stepStartWorld.z, foot.stepTargetWorld.z, s) +
+      rightZ * arcOut -
+      fwdZ * trailLag;
 
-    // Asymmetric parabolic vertical arc (peaks slightly early at p ~ 0.42 for decisive plant!)
-    const uLift = Math.pow(p, 0.82);
+    // Asymmetric grounded vertical clearance arc (peaks around p ~ 0.38 for trailing knee bend, plants decisively)
+    const uLift = Math.pow(p, 0.78);
     const liftY = Math.sin(uLift * Math.PI) * foot.stepLiftHeight;
     const pathGroundY = this._state.getDisplacedSandHeight(cx, cz);
     const baseLineY = THREE.MathUtils.lerp(foot.stepStartWorld.y, foot.stepTargetWorld.y, s);
@@ -1460,28 +1554,24 @@ export class NomadLogic {
     foot.stepCurrentWorld.set(cx, cy, cz);
     this._state.getSandNormal(cx, cz, foot.stepNormal);
 
-    // Emit soft continuous sand-gliding scuff puff mid-glide during Drift-Step!
+    // Emit soft sand-gliding scuff puff mid-glide during Drift-Step
     if (foot.isDriftStep && !foot.driftScuffEmitted && p >= 0.48) {
       foot.driftScuffEmitted = true;
-      this._emitFootstepBurst(cx, cz, 0.25, true);
+      this._emitFootstepBurst(cx, cz, 0.22, true);
     }
 
-    // Expressive Heel-Strike -> Flat-Stance -> Toe-Off ankle pitch modulation
+    // Clinical Heel-Strike -> Flat-Stance -> Toe-Off ankle roll (staying cleanly inside limits.js)
     if (foot.isDriftStep) {
-      // Flat gliding desert skim
-      foot.footRollPitch = Math.sin(p * Math.PI * 2.0) * 0.08;
-    } else if (p < 0.28) {
-      // Toe-off push behind body
-      const k = 1.0 - p / 0.28;
-      foot.footRollPitch = 0.28 * k;
+      foot.footRollPitch = Math.sin(p * Math.PI * 2.0) * 0.05;
+    } else if (p < 0.26) {
+      const k = 1.0 - p / 0.26;
+      foot.footRollPitch = 0.28 * k; // Toe-off push behind hip
     } else if (p < 0.72) {
-      // Mid-swing clearance
-      const k = (p - 0.28) / 0.44;
-      foot.footRollPitch = THREE.MathUtils.lerp(0.0, -0.22, k);
+      const k = (p - 0.26) / 0.46;
+      foot.footRollPitch = THREE.MathUtils.lerp(0.02, -0.2, k); // Mid-swing clearance
     } else {
-      // Heel-strike approach settling cleanly toward flat stance
       const k = (p - 0.72) / 0.28;
-      foot.footRollPitch = -0.24 * Math.sin((1.0 - k * 0.65) * Math.PI * 0.5);
+      foot.footRollPitch = -0.22 * Math.sin((1.0 - k * 0.6) * Math.PI * 0.5); // Grounded heel strike
     }
 
     // Exact Touchdown Event at p >= 1.0!
@@ -1496,24 +1586,23 @@ export class NomadLogic {
       foot.stepCurrentWorld.copy(foot.plantedWorld);
       foot.stepNormal.copy(foot.plantedNormal);
       foot.plantedYaw = this._yaw;
-      foot.footRollPitch = -0.06;
+      foot.footRollPitch = -0.05;
 
-      // Spawn footprint decal & sand dust burst at exact touchdown point!
       this._spawnFootprint(foot.plantedWorld.x, foot.plantedWorld.z, this._yaw, sideSign);
 
       if (foot.isDriftStep) {
-        this._emitFootstepBurst(foot.plantedWorld.x, foot.plantedWorld.z, 0.28, true);
-        this._events.emit('nomad:driftScuff', { intensity: 0.52 });
-        this._spPelvisDrop.velocity += 0.22;
+        this._emitFootstepBurst(foot.plantedWorld.x, foot.plantedWorld.z, 0.24, true);
+        this._events.emit('nomad:driftScuff', { intensity: 0.48 });
+        this._spPelvisDrop.velocity += 0.14;
       } else {
         const intensity = 0.45 + sprintNorm * 0.55;
         this._emitFootstepBurst(foot.plantedWorld.x, foot.plantedWorld.z, intensity, false);
         this._events.emit('nomad:footstep', {
-          intensity: 0.46 + sprintNorm * 0.48,
+          intensity: 0.48 + sprintNorm * 0.46,
           sprint: sprintNorm > 0.35,
         });
-        // Real touchdown weight impulse on pelvis spring
-        this._spPelvisDrop.velocity += 0.45 + sprintNorm * 0.85;
+        // Heavy grounded foot-plant weight transfer impulse
+        this._spPelvisDrop.velocity += 0.38 + sprintNorm * 0.72;
         this._seismic = Math.min(1.0, this._seismic + (wantSprint ? 0.23 : 0.1));
       }
     }
@@ -1523,15 +1612,14 @@ export class NomadLogic {
     const bones = this._rig.bones;
     const cfg = this._rig.ikConfig;
 
-    // Orient NomadRoot
     this._rig.root.position.copy(this._pos);
     this._rig.root.rotation.set(0, this._yaw, 0);
     this._qYaw.setFromAxisAngle(this._vUp, this._yaw);
     this._qInvYaw.copy(this._qYaw).invert();
 
-    const speedNorm = Math.min(1.0, planarSpeed / 7.5);
-    const walkNorm = Math.min(1.0, planarSpeed / 3.8);
-    const sprintNorm = THREE.MathUtils.clamp((planarSpeed - 3.8) / 3.6, 0, 1);
+    const speedNorm = Math.min(1.0, planarSpeed / 7.45);
+    const walkNorm = Math.min(1.0, planarSpeed / 3.45);
+    const sprintNorm = THREE.MathUtils.clamp((planarSpeed - 3.6) / 3.6, 0, 1);
 
     const rightX = Math.cos(this._yaw);
     const rightZ = -Math.sin(this._yaw);
@@ -1541,11 +1629,12 @@ export class NomadLogic {
     let lRollPitch = 0;
     let rRollPitch = 0;
 
-    let targetPelvisDrop = 0;
+    // Grounded baseline: slight athletic micro-bend (~0.026m) at idle so knees never hyperextend
+    let targetPelvisDrop = 0.026;
     let targetPelvisSwayX = 0;
     let targetPelvisRoll = 0;
     let targetPelvisYaw = 0;
-    let targetSpinePitch = 0;
+    let targetSpinePitch = -0.03; // Subtle stoic forward presence even at idle
     let targetSpineRoll = 0;
     let targetSpineYaw = 0;
 
@@ -1576,36 +1665,38 @@ export class NomadLogic {
         stakeReachBack = t > 0.52 ? Math.sin(((t - 0.52) / 0.48) * Math.PI) : 0;
       }
 
-      const lFwd = 0.28 * kneelAmount + 0.04 * (1 - kneelAmount);
-      const rFwd = -0.32 * kneelAmount - 0.03 * (1 - kneelAmount);
-      const lx = this._pos.x - rightX * 0.145 + fwdX * lFwd;
-      const lz = this._pos.z - rightZ * 0.145 + fwdZ * lFwd;
-      const rx = this._pos.x + rightX * 0.145 + fwdX * rFwd;
-      const rz = this._pos.z + rightZ * 0.145 + fwdZ * rFwd;
+      const lFwd = 0.26 * kneelAmount + 0.03 * (1 - kneelAmount);
+      const rFwd = -0.28 * kneelAmount - 0.025 * (1 - kneelAmount);
+      const lx = this._pos.x - rightX * 0.135 + fwdX * lFwd;
+      const lz = this._pos.z - rightZ * 0.135 + fwdZ * lFwd;
+      const rx = this._pos.x + rightX * 0.135 + fwdX * rFwd;
+      const rz = this._pos.z + rightZ * 0.135 + fwdZ * rFwd;
 
       this._vFootWorldL.set(lx, this._state.getDisplacedSandHeight(lx, lz) + cfg.footHeight, lz);
       this._vFootWorldR.set(rx, this._state.getDisplacedSandHeight(rx, rz) + cfg.footHeight, rz);
       this._state.getSandNormal(lx, lz, this._vFootNormalL);
       this._state.getSandNormal(rx, rz, this._vFootNormalR);
 
-      targetPelvisDrop = kneelAmount * 0.37;
-      targetSpinePitch = -kneelAmount * 0.36 - stakeDriveDown * 0.14;
-      targetSpineYaw = stakeReachBack * 0.32 - stakeDriveDown * 0.16;
+      targetPelvisDrop = 0.026 + kneelAmount * 0.34;
+      targetSpinePitch = -0.04 - kneelAmount * 0.34 - stakeDriveDown * 0.14;
+      targetSpineYaw = stakeReachBack * 0.28 - stakeDriveDown * 0.14;
     } else if (!this._grounded) {
-      // Expressive Airborne Pose: Phase 2 (Ascent lead knee tuck) -> Phase 3 (Apex open + Descent landing reach)
+      // Athletic Physical Airborne Pose (ZERO invisible-chair sitting!)
+      // Lead knee tucks naturally UNDER the hip while trailing leg extends back/down,
+      // then both unfold smoothly beneath the torso for a heavy cushioned landing.
       const isLeadL = this._jumpLeadSide < 0;
-      const takeoffExt = Math.max(0, 1.0 - this._airTime / 0.095); // Brief leg push extension right off sand
-      const descBlend = THREE.MathUtils.smoothstep(-this._vel.y, -0.8, 3.6);
+      const takeoffExt = Math.max(0, 1.0 - this._airTime / 0.085);
+      const descBlend = THREE.MathUtils.smoothstep(-this._vel.y, -0.6, 3.8);
 
-      // Lead leg drives knee high on ascent, extends down on descent
-      const leadFwd = THREE.MathUtils.lerp(0.27, 0.11, descBlend) * (1.0 - takeoffExt * 0.7);
-      const leadLift = THREE.MathUtils.lerp(0.32, 0.09, descBlend) * (1.0 - takeoffExt * 0.85);
-      const leadRoll = THREE.MathUtils.lerp(-0.18, -0.1, descBlend);
+      // Lead foot tucks under-and-slightly-forward (compact athletic stride jump, NOT horizontal thighs!)
+      const leadFwd = THREE.MathUtils.lerp(0.11, 0.06, descBlend) * (1.0 - takeoffExt * 0.7);
+      const leadLift = THREE.MathUtils.lerp(0.21, 0.05, descBlend) * (1.0 - takeoffExt * 0.85);
+      const leadRoll = THREE.MathUtils.lerp(0.12, -0.08, descBlend);
 
-      // Trailing leg stretches down on ascent, aligns for cushioned touchdown on descent
-      const trailFwd = THREE.MathUtils.lerp(-0.17, -0.07, descBlend);
-      const trailLift = THREE.MathUtils.lerp(0.1, 0.05, descBlend) * (1.0 - takeoffExt * 0.7);
-      const trailRoll = THREE.MathUtils.lerp(0.32, -0.06, descBlend);
+      // Trailing leg extends downward & slightly back with natural ankle push-off
+      const trailFwd = THREE.MathUtils.lerp(-0.16, -0.07, descBlend);
+      const trailLift = THREE.MathUtils.lerp(0.05, 0.03, descBlend) * (1.0 - takeoffExt * 0.7);
+      const trailRoll = THREE.MathUtils.lerp(0.26, -0.05, descBlend);
 
       const lFwd = isLeadL ? leadFwd : trailFwd;
       const rFwd = isLeadL ? trailFwd : leadFwd;
@@ -1614,43 +1705,43 @@ export class NomadLogic {
       lRollPitch = isLeadL ? leadRoll : trailRoll;
       rRollPitch = isLeadL ? trailRoll : leadRoll;
 
-      const lx = this._pos.x - rightX * 0.135 + fwdX * lFwd;
-      const lz = this._pos.z - rightZ * 0.135 + fwdZ * lFwd;
-      const rx = this._pos.x + rightX * 0.135 + fwdX * rFwd;
-      const rz = this._pos.z + rightZ * 0.135 + fwdZ * rFwd;
+      const lx = this._pos.x - rightX * 0.122 + fwdX * lFwd;
+      const lz = this._pos.z - rightZ * 0.122 + fwdZ * lFwd;
+      const rx = this._pos.x + rightX * 0.122 + fwdX * rFwd;
+      const rz = this._pos.z + rightZ * 0.122 + fwdZ * rFwd;
 
       this._vFootWorldL.set(lx, this._pos.y + cfg.footHeight + lLift, lz);
       this._vFootWorldR.set(rx, this._pos.y + cfg.footHeight + rLift, rz);
       this._vFootNormalL.copy(this._vUp);
       this._vFootNormalR.copy(this._vUp);
 
-      targetPelvisDrop = 0.04 * descBlend;
-      targetSpinePitch = THREE.MathUtils.lerp(-0.1, -0.2, descBlend) - speedNorm * 0.08;
-      targetPelvisYaw = this._jumpLeadSide * 0.12 * (1.0 - descBlend);
+      targetPelvisDrop = 0.035 + 0.03 * descBlend;
+      targetSpinePitch = THREE.MathUtils.lerp(-0.16, -0.22, descBlend) - speedNorm * 0.08;
+      targetPelvisYaw = this._jumpLeadSide * 0.08 * (1.0 - descBlend);
       targetSpineYaw = -targetPelvisYaw * 1.1;
     } else if (this._slideBlend > 0.05) {
-      // Dune-Slope Surfing Stance
+      // Athletic Dune-Slope Surfing Stance
       const sb = this._slideBlend;
       const side = this._slideSide;
-      const lFwd = 0.26 * sb;
-      const rFwd = -0.24 * sb;
-      const lx = this._pos.x - rightX * 0.175 + fwdX * lFwd;
-      const lz = this._pos.z - rightZ * 0.175 + fwdZ * lFwd;
-      const rx = this._pos.x + rightX * 0.175 + fwdX * rFwd;
-      const rz = this._pos.z + rightZ * 0.175 + fwdZ * rFwd;
+      const lFwd = 0.23 * sb;
+      const rFwd = -0.21 * sb;
+      const lx = this._pos.x - rightX * 0.155 + fwdX * lFwd;
+      const lz = this._pos.z - rightZ * 0.155 + fwdZ * lFwd;
+      const rx = this._pos.x + rightX * 0.155 + fwdX * rFwd;
+      const rz = this._pos.z + rightZ * 0.155 + fwdZ * rFwd;
 
       this._vFootWorldL.set(lx, this._state.getDisplacedSandHeight(lx, lz) + cfg.footHeight, lz);
       this._vFootWorldR.set(rx, this._state.getDisplacedSandHeight(rx, rz) + cfg.footHeight, rz);
       this._state.getSandNormal(lx, lz, this._vFootNormalL);
       this._state.getSandNormal(rx, rz, this._vFootNormalR);
 
-      targetPelvisDrop = 0.33 * sb;
-      targetSpinePitch = -0.22 * sb;
-      targetSpineYaw = side * 0.58 * sb;
-      targetSpineRoll = -side * 0.12 * sb;
-      targetPelvisYaw = side * 0.38 * sb;
+      targetPelvisDrop = 0.026 + 0.24 * sb;
+      targetSpinePitch = -0.04 - 0.22 * sb;
+      targetSpineYaw = side * 0.48 * sb;
+      targetSpineRoll = -side * 0.09 * sb;
+      targetPelvisYaw = side * 0.34 * sb;
     } else {
-      // GROUNDED WORLD-SPACE FOOT-LOCKED LOCOMOTION (Idle / Walk / Sprint / Drift-Step / Jump Anticipation)
+      // GROUNDED WORLD-SPACE FOOT-LOCKED LOCOMOTION (Idle / Walk / Sprint / Drift-Step / Jump Push)
       if (this._jumpPhase !== 'ANTICIPATION') {
         this._updateWorldSpaceFeet(dt, planarSpeed, walkNorm, sprintNorm, wantSprint);
       }
@@ -1665,60 +1756,72 @@ export class NomadLogic {
       this._vFootNormalR.copy(this._footR.stepNormal);
       rRollPitch = this._footR.footRollPitch;
 
-      // Compute exact foot local offsets to drive natural pelvis weight shift, Trendelenburg hip drop & counter-rotation!
       this._vFootLocalL.copy(this._vFootWorldL).sub(this._pos).applyQuaternion(this._qInvYaw);
       this._vFootLocalR.copy(this._vFootWorldR).sub(this._pos).applyQuaternion(this._qInvYaw);
 
-      const strideDeltaZ = this._vFootLocalL.z - this._vFootLocalR.z; // <0 when L foot is forward
+      const strideDeltaZ = this._vFootLocalL.z - this._vFootLocalR.z;
 
-      // Lateral weight shift over stance foot + Trendelenburg drop on unsupported swing hip
+      // Stoic, masculine lateral weight transfer (STRICTLY <= 0.014m sway, <= 1 deg hip roll — ZERO catwalk sway!)
       const lSwingEnv = this._footL.isStepping ? Math.sin(this._footL.stepProgress * Math.PI) : 0;
       const rSwingEnv = this._footR.isStepping ? Math.sin(this._footR.stepProgress * Math.PI) : 0;
-      const weightSign = lSwingEnv - rSwingEnv; // +1 when R is stance & L swinging; -1 when L is stance & R swinging
+      const weightSign = lSwingEnv - rSwingEnv;
 
-      const swayAmp = this._driftStepActive ? 0.044 : 0.028 + walkNorm * 0.014;
+      const swayAmp = this._driftStepActive
+        ? 0.008
+        : THREE.MathUtils.lerp(0.011, 0.006, sprintNorm) * walkNorm;
       targetPelvisSwayX = weightSign * swayAmp;
-      // Positive Z roll drops -X (Left) hip; negative Z roll drops +X (Right) hip!
-      targetPelvisRoll = weightSign * (this._driftStepActive ? 0.062 : 0.042 + walkNorm * 0.018);
+      targetPelvisRoll = weightSign * (this._driftStepActive ? 0.012 : 0.014 * walkNorm);
 
-      // Subtle vertical stride rise during mid-stance passing & dip during double-support
-      const swingLiftBounce = -Math.max(lSwingEnv, rSwingEnv) * (0.018 + sprintNorm * 0.026);
+      // Subtle heavy bipedal vertical stride cadence
+      const swingLiftBounce = -Math.max(lSwingEnv, rSwingEnv) * (0.012 + sprintNorm * 0.018);
 
-      // Pelvis height by mode (tall upright Wayfarer on Idle/Walk, low stealth Drift-Step ~0.18m, crisp Jump Anticipation dip)
       if (this._jumpPhase === 'ANTICIPATION') {
-        const antT = Math.min(1.0, this._jumpPhaseTime / 0.08);
-        targetPelvisDrop = 0.17 * antT;
-        targetSpinePitch = -0.24 * antT;
+        // Brief crisp 0.06s athletic takeoff push bend
+        const antT = Math.min(1.0, this._jumpPhaseTime / 0.06);
+        targetPelvisDrop = 0.026 + 0.115 * antT;
+        targetSpinePitch = -0.04 - 0.19 * antT;
       } else if (this._driftStepActive) {
-        // Distinct low athletic desert stealth stance (~0.18m crouch + angled sideways torso)
-        targetPelvisDrop = 0.18 + swingLiftBounce * 0.5;
-        targetPelvisYaw = THREE.MathUtils.clamp(strideDeltaZ * 0.32, -0.22, 0.22) + this._driftSideBias * 0.12;
-        targetSpineYaw = -targetPelvisYaw * 0.55 + this._driftSideBias * 0.24;
-        targetSpinePitch = -0.2 - THREE.MathUtils.clamp(this._fwdAccelSmooth * 0.012, -0.08, 0.12);
-        targetSpineRoll = THREE.MathUtils.clamp(-this._angVelSmooth * 0.042, -0.18, 0.18);
-      } else {
-        targetPelvisDrop =
-          sprintNorm * 0.095 +
-          this._hooksBlend * (1.0 - walkNorm * 0.6) * 0.13 +
-          swingLiftBounce;
-        targetPelvisYaw = THREE.MathUtils.clamp(strideDeltaZ * 0.3, -0.18, 0.18);
-        targetSpineYaw = -targetPelvisYaw * 1.42;
-
-        // Acceleration leans forward, braking leans subtly back!
-        const accelLean = THREE.MathUtils.clamp(-this._fwdAccelSmooth * 0.016, -0.14, 0.11);
+        // Grounded Low Desert Stealth Crouch (~0.16m drop, ~14 deg forward lean, centered stoic hips)
+        targetPelvisDrop = 0.162 + swingLiftBounce * 0.25;
+        targetPelvisYaw = THREE.MathUtils.clamp(strideDeltaZ * 0.16, -0.09, 0.09);
+        targetSpineYaw = -targetPelvisYaw * 0.85;
         targetSpinePitch =
-          -(0.04 * walkNorm + 0.21 * sprintNorm + this._hooksBlend * 0.14) + accelLean;
+          -0.245 - THREE.MathUtils.clamp(this._fwdAccelSmooth * 0.008, -0.05, 0.08); // ~14 deg forward crouch
+        targetSpineRoll = THREE.MathUtils.clamp(-this._angVelSmooth * 0.028, -0.11, 0.11);
+      } else {
+        // Idle: ~0.008m tall grounded stance (~16 deg knee softness);
+        // Walk: ~0.046m pelvis drop (soft athletic knees, NEVER straight-leg scissors!)
+        // Sprint: ~0.094m athletic crouch drive
+        targetPelvisDrop =
+          0.008 +
+          walkNorm * 0.038 +
+          sprintNorm * 0.048 +
+          this._hooksBlend * (1.0 - walkNorm * 0.5) * 0.045 +
+          swingLiftBounce;
 
-        // Turn banking into corners with second-order spring overshoot
+        // Restrained masculine hip yaw countered cleanly by chest (from gait.md: 4.5-8 deg)
+        targetPelvisYaw = THREE.MathUtils.clamp(
+          strideDeltaZ * 0.2,
+          -(0.075 + sprintNorm * 0.055),
+          0.075 + sprintNorm * 0.055
+        );
+        targetSpineYaw = -targetPelvisYaw * 1.18;
+
+        // Natural forward chest lean: ~7 deg walk (-0.122 rad), ~18 deg sprint (-0.315 rad) + subtle accel inertia
+        const accelLean = THREE.MathUtils.clamp(-this._fwdAccelSmooth * 0.011, -0.09, 0.07);
+        targetSpinePitch =
+          -(0.03 + 0.095 * walkNorm + 0.19 * sprintNorm + this._hooksBlend * 0.07) + accelLean;
+
+        // Subtle grounded turn banking
         targetSpineRoll = THREE.MathUtils.clamp(
-          -this._angVelSmooth * 0.048 * (0.35 + speedNorm * 0.85),
-          -0.24,
-          0.24
+          -this._angVelSmooth * 0.034 * (0.25 + speedNorm * 0.75),
+          -0.16,
+          0.16
         );
       }
     }
 
-    // Slope-aware pelvis drop ONLY when the downhill foot exceeds comfortable leg reach
+    // Slope-aware pelvis drop when downhill foot sits lower than pelvis ground
     let slopeFootDrop = 0;
     if (this._grounded && this._jumpPhase !== 'ANTICIPATION') {
       const lowestFootDelta = Math.min(
@@ -1726,17 +1829,21 @@ export class NomadLogic {
         this._vFootWorldR.y - cfg.footHeight - this._pos.y
       );
       if (lowestFootDelta < -0.015) {
-        slopeFootDrop = Math.min(0.2, -lowestFootDelta - 0.012);
+        slopeFootDrop = Math.min(0.18, -lowestFootDelta - 0.012);
       }
     }
 
     // =========================================================================
-    // B. STEP SECOND-ORDER SPRINGS FOR ORGANIC WEIGHT & MOMENTUM
+    // B. STEP SECOND-ORDER SPRINGS FOR GROUNDED WEIGHT & MOMENTUM
     // =========================================================================
     const rawPelvisDrop = this._spPelvisDrop.step(targetPelvisDrop + slopeFootDrop, dt);
-    const pelvisDrop = THREE.MathUtils.clamp(rawPelvisDrop, -0.08, 0.39);
+    const pelvisDrop = THREE.MathUtils.clamp(rawPelvisDrop, 0.005, 0.37);
     this._spPelvisDrop.value = pelvisDrop;
-    const pelvisSwayX = this._spPelvisSwayX.step(targetPelvisSwayX, dt);
+    const pelvisSwayX = THREE.MathUtils.clamp(
+      this._spPelvisSwayX.step(targetPelvisSwayX, dt),
+      -0.015,
+      0.015
+    );
     const pelvisRoll = this._spPelvisRoll.step(targetPelvisRoll, dt);
     const pelvisYaw = this._spPelvisYaw.step(targetPelvisYaw, dt);
     const spinePitch = this._spSpinePitch.step(targetSpinePitch, dt);
@@ -1747,7 +1854,7 @@ export class NomadLogic {
     bones.pelvis.position.set(pelvisSwayX, pelvisY, 0);
     bones.pelvis.rotation.set(0, pelvisYaw, pelvisRoll);
 
-    const breath = Math.sin(this._breathTime * 1.95) * (0.016 + speedNorm * 0.014);
+    const breath = Math.sin(this._breathTime * 1.85) * (0.012 + speedNorm * 0.01);
     bones.spineLower.rotation.set(spinePitch * 0.45, spineYaw * 0.45, spineRoll * 0.48 - pelvisRoll * 0.45);
     bones.spineUpper.rotation.set(
       spinePitch * 0.55 + breath,
@@ -1755,123 +1862,152 @@ export class NomadLogic {
       spineRoll * 0.52 - pelvisRoll * 0.35
     );
 
-    // Damped Head Stabilization + Look-Ahead Into Turns
+    // Calm, level head stabilization + subtle look-ahead into turns (<= 9 deg tilt per natural.md)
     const headLookTarget =
-      THREE.MathUtils.clamp(this._angVelSmooth * 0.08, -0.34, 0.34) +
-      Math.sin(this._breathTime * 0.65) * 0.04 * (1.0 - speedNorm);
+      THREE.MathUtils.clamp(this._angVelSmooth * 0.065, -0.28, 0.28) +
+      Math.sin(this._breathTime * 0.55) * 0.03 * (1.0 - speedNorm);
     const headYawSmooth = this._spHeadYaw.step(headLookTarget, dt);
 
-    bones.neck.rotation.set(-spinePitch * 0.35, -spineYaw * 0.3 + headYawSmooth * 0.35, -spineRoll * 0.25);
+    bones.neck.rotation.set(-spinePitch * 0.38, -spineYaw * 0.32 + headYawSmooth * 0.35, -spineRoll * 0.35);
     bones.head.rotation.set(
-      -spinePitch * 0.45 - breath * 0.8,
-      -spineYaw * 0.45 + headYawSmooth * 0.65,
-      -spineRoll * 0.4
+      -spinePitch * 0.48 - breath * 0.7,
+      -spineYaw * 0.48 + headYawSmooth * 0.65,
+      -spineRoll * 0.45
     );
 
     // =========================================================================
-    // C. MOMENTUM-DRIVEN ARMS WITH DELAYED ELBOW LAG
+    // C. NATURAL SAGITTAL ARMS & CONTACT-RIGGED TOOL GUARD (ZERO PUPPET T-POSE!)
     // =========================================================================
-    // Transform world ankle positions to local space for exact IK & arm phase sync
     this._vFootLocalL.copy(this._vFootWorldL).sub(this._pos).applyQuaternion(this._qInvYaw);
     this._vFootLocalR.copy(this._vFootWorldR).sub(this._pos).applyQuaternion(this._qInvYaw);
 
-    // Foot stride offset drives natural opposing arm swing (zero synthetic sine oscillator!)
-    const footDiff = (this._vFootLocalR.z - this._vFootLocalL.z) * (1.28 + sprintNorm * 0.72);
-    let targetArmL = -footDiff;
-    let targetArmR = footDiff;
-    let targetArmOutL = -0.11 - sprintNorm * 0.06;
-    let targetArmOutR = 0.11 + sprintNorm * 0.06;
-    let targetElbowL = 0.22 + sprintNorm * 0.56 + Math.max(0, targetArmL) * 0.52;
-    let targetElbowR = 0.22 + sprintNorm * 0.56 + Math.max(0, targetArmR) * 0.52;
+    // Opposing sagittal arm swing driven smoothly by foot stride (gait.md: ~25-30 deg walk, ~75-95 deg sprint elbows!)
+    const strideSwing = THREE.MathUtils.clamp(
+      (this._vFootLocalR.z - this._vFootLocalL.z) * (0.95 + sprintNorm * 1.15),
+      -0.82,
+      0.82
+    );
+    let targetArmL = -strideSwing - sprintNorm * 0.14;
+    let targetArmR = strideSwing - sprintNorm * 0.14;
+    // Arms hang close to torso at idle (~+-0.06 rad) & stay tight to ribcage during walk/sprint!
+    let targetArmOutL = -0.06 - sprintNorm * 0.028;
+    let targetArmOutR = 0.06 + sprintNorm * 0.028;
+    let targetArmYawL = -sprintNorm * 0.14;
+    let targetArmYawR = sprintNorm * 0.14;
+    // Idle: ~0.18 rad gentle bend; Walk: 0.22-0.42 rad; Sprint: 1.38-1.62 rad (79-93 deg!)
+    let targetElbowL =
+      0.18 + walkNorm * 0.09 + sprintNorm * 1.18 + Math.max(0, targetArmL) * (0.28 + sprintNorm * 0.22);
+    let targetElbowR =
+      0.18 + walkNorm * 0.09 + sprintNorm * 1.18 + Math.max(0, targetArmR) * (0.28 + sprintNorm * 0.22);
 
-    // Distinct Drift-Step desert counterbalance arms (held low and slightly wide)
+    // Grounded Drift-Step stealth arms: low, bent, close to ribs (ZERO puppet flare!)
     if (this._driftStepActive && this._grounded && !this._sliding && !this._stakeAction) {
-      targetArmL = -footDiff * 0.55 + 0.12;
-      targetArmR = footDiff * 0.55 + 0.12;
-      targetArmOutL = -0.34;
-      targetArmOutR = 0.34;
-      targetElbowL = 0.42;
-      targetElbowR = 0.42;
+      targetArmL = -strideSwing * 0.45 + 0.14;
+      targetArmR = strideSwing * 0.45 + 0.14;
+      targetArmOutL = -0.105;
+      targetArmOutR = 0.105;
+      targetArmYawL = -0.12;
+      targetArmYawR = 0.12;
+      targetElbowL = 0.48;
+      targetElbowR = 0.48;
     }
 
-    // 4-Phase Jump Arm Expression
+    // Physical Jump & Landing Arms (compact athletic balance — NEVER wide T-pose!)
     if (this._jumpPhase === 'ANTICIPATION') {
-      targetArmL = -0.56;
-      targetArmR = -0.56;
-      targetArmOutL = -0.22;
-      targetArmOutR = 0.22;
-      targetElbowL = 0.55;
-      targetElbowR = 0.55;
+      targetArmL = -0.44;
+      targetArmR = -0.44;
+      targetArmOutL = -0.085;
+      targetArmOutR = 0.085;
+      targetElbowL = 0.46;
+      targetElbowR = 0.46;
     } else if (!this._grounded) {
-      const descBlend = THREE.MathUtils.smoothstep(-this._vel.y, -0.6, 3.4);
-      targetArmL = THREE.MathUtils.lerp(0.68, 0.18, descBlend);
-      targetArmR = THREE.MathUtils.lerp(0.56, 0.18, descBlend);
-      targetArmOutL = THREE.MathUtils.lerp(-0.24, -0.52, descBlend);
-      targetArmOutR = THREE.MathUtils.lerp(0.24, 0.52, descBlend);
-      targetElbowL = THREE.MathUtils.lerp(0.76, 0.36, descBlend);
-      targetElbowR = THREE.MathUtils.lerp(0.68, 0.36, descBlend);
+      const descBlend = THREE.MathUtils.smoothstep(-this._vel.y, -0.5, 3.6);
+      targetArmL = THREE.MathUtils.lerp(0.46, 0.22, descBlend);
+      targetArmR = THREE.MathUtils.lerp(0.32, 0.22, descBlend);
+      targetArmOutL = THREE.MathUtils.lerp(-0.11, -0.16, descBlend);
+      targetArmOutR = THREE.MathUtils.lerp(0.11, 0.16, descBlend);
+      targetArmYawL = -0.12;
+      targetArmYawR = 0.12;
+      targetElbowL = THREE.MathUtils.lerp(1.08, 0.62, descBlend);
+      targetElbowR = THREE.MathUtils.lerp(0.95, 0.62, descBlend);
     } else if (this._landingArmDip > 0.02) {
-      // Cushioned landing reactive balance dip
       const ld = this._landingArmDip;
-      targetArmL = THREE.MathUtils.lerp(targetArmL, -0.24, ld);
-      targetArmR = THREE.MathUtils.lerp(targetArmR, -0.24, ld);
-      targetArmOutL = THREE.MathUtils.lerp(targetArmOutL, -0.44, ld);
-      targetArmOutR = THREE.MathUtils.lerp(targetArmOutR, 0.44, ld);
-      targetElbowL = THREE.MathUtils.lerp(targetElbowL, 0.52, ld);
-      targetElbowR = THREE.MathUtils.lerp(targetElbowR, 0.52, ld);
+      targetArmL = THREE.MathUtils.lerp(targetArmL, -0.16, ld);
+      targetArmR = THREE.MathUtils.lerp(targetArmR, -0.16, ld);
+      targetArmOutL = THREE.MathUtils.lerp(targetArmOutL, -0.14, ld);
+      targetArmOutR = THREE.MathUtils.lerp(targetArmOutR, 0.14, ld);
+      targetElbowL = THREE.MathUtils.lerp(targetElbowL, 0.56, ld);
+      targetElbowR = THREE.MathUtils.lerp(targetElbowR, 0.56, ld);
     }
 
-    // Blend ScaleHooks Dual-Hand Ready stance
+    // Contact-Rigged [F] ScaleHooks Dual-Hand Ready Guard:
+    // Elbows bent comfortably near waist/ribs, forearms angled cleanly forward/inward, ZERO horizontal T-pose!
     if (this._hooksBlend > 0.01) {
       const hb = this._hooksBlend;
-      targetArmL = THREE.MathUtils.lerp(targetArmL, 0.52 - footDiff * 0.28, hb);
-      targetArmR = THREE.MathUtils.lerp(targetArmR, 0.52 + footDiff * 0.28, hb);
-      targetArmOutL = THREE.MathUtils.lerp(targetArmOutL, -0.34, hb);
-      targetArmOutR = THREE.MathUtils.lerp(targetArmOutR, 0.34, hb);
-      targetElbowL = THREE.MathUtils.lerp(targetElbowL, 0.92, hb);
-      targetElbowR = THREE.MathUtils.lerp(targetElbowR, 0.92, hb);
+      targetArmL = THREE.MathUtils.lerp(targetArmL, 0.26 - strideSwing * 0.25, hb);
+      targetArmR = THREE.MathUtils.lerp(targetArmR, 0.26 + strideSwing * 0.25, hb);
+      targetArmOutL = THREE.MathUtils.lerp(targetArmOutL, -0.105, hb);
+      targetArmOutR = THREE.MathUtils.lerp(targetArmOutR, 0.105, hb);
+      targetArmYawL = THREE.MathUtils.lerp(targetArmYawL, -0.18, hb);
+      targetArmYawR = THREE.MathUtils.lerp(targetArmYawR, 0.18, hb);
+      targetElbowL = THREE.MathUtils.lerp(targetElbowL, 1.08, hb);
+      targetElbowR = THREE.MathUtils.lerp(targetElbowR, 1.08, hb);
     }
 
-    // Blend Dune-Sliding counterweight arms
+    // Dune-Sliding athletic counterbalance arms (bent elbows, natural surf stance)
     if (this._slideBlend > 0.01) {
       const sb = this._slideBlend;
-      targetArmL = THREE.MathUtils.lerp(targetArmL, 0.18, sb);
-      targetArmR = THREE.MathUtils.lerp(targetArmR, -0.14, sb);
-      targetArmOutL = THREE.MathUtils.lerp(targetArmOutL, -0.88, sb);
-      targetArmOutR = THREE.MathUtils.lerp(targetArmOutR, 0.82, sb);
-      targetElbowL = THREE.MathUtils.lerp(targetElbowL, 0.32, sb);
-      targetElbowR = THREE.MathUtils.lerp(targetElbowR, 0.38, sb);
+      targetArmL = THREE.MathUtils.lerp(targetArmL, 0.24, sb);
+      targetArmR = THREE.MathUtils.lerp(targetArmR, -0.12, sb);
+      targetArmOutL = THREE.MathUtils.lerp(targetArmOutL, -0.34, sb);
+      targetArmOutR = THREE.MathUtils.lerp(targetArmOutR, 0.3, sb);
+      targetElbowL = THREE.MathUtils.lerp(targetElbowL, 0.68, sb);
+      targetElbowR = THREE.MathUtils.lerp(targetElbowR, 0.62, sb);
     }
 
-    // Override arms during PulseStake kneeling action
+    // Override arms during [E] PulseStake kneeling plant / retrieve
     if (this._stakeAction) {
-      targetArmL = 0.35 * kneelAmount;
-      targetArmOutL = -0.22;
-      targetElbowL = 0.68 * kneelAmount;
+      targetArmL = 0.28 * kneelAmount;
+      targetArmOutL = -0.11;
+      targetArmYawL = -0.12;
+      targetElbowL = 0.64 * kneelAmount;
 
-      targetArmR = 0.25 * kneelAmount + stakeReachBack * 2.15 + stakeDriveDown * 0.82;
-      targetArmOutR = 0.18 + stakeReachBack * 0.28 - stakeDriveDown * 0.16;
-      targetElbowR = 0.32 + stakeReachBack * 1.15 + stakeDriveDown * 0.45;
+      targetArmR = 0.22 * kneelAmount + stakeReachBack * 2.05 + stakeDriveDown * 0.78;
+      targetArmOutR = 0.1 + stakeReachBack * 0.16 - stakeDriveDown * 0.08;
+      targetArmYawR = 0.12;
+      targetElbowR = 0.32 + stakeReachBack * 1.1 + stakeDriveDown * 0.45;
     }
 
-    const armL = this._spArmL.step(targetArmL, dt);
-    const armR = this._spArmR.step(targetArmR, dt);
+    const armL = softLimit(this._spArmL.step(targetArmL, dt), -55 * DEG2RAD, 150 * DEG2RAD);
+    const armR = softLimit(this._spArmR.step(targetArmR, dt), -55 * DEG2RAD, 150 * DEG2RAD);
     const armOutL = this._spArmOutL.step(targetArmOutL, dt);
     const armOutR = this._spArmOutR.step(targetArmOutR, dt);
-    // Natural elbow lag: slight extra bend when arm velocity swings forward
-    const elbowL = this._spElbowL.step(
-      targetElbowL + Math.max(0, this._spArmL.velocity * 0.045),
-      dt
+    const armYawL = this._spArmYawL.step(targetArmYawL, dt);
+    const armYawR = this._spArmYawR.step(targetArmYawR, dt);
+
+    // Delayed natural elbow follow-through (10% stride lag behind shoulder)
+    const elbowL = softLimit(
+      this._spElbowL.step(targetElbowL + Math.max(0, this._spArmL.velocity * 0.038), dt),
+      8 * DEG2RAD,
+      135 * DEG2RAD
     );
-    const elbowR = this._spElbowR.step(
-      targetElbowR + Math.max(0, this._spArmR.velocity * 0.045),
-      dt
+    const elbowR = softLimit(
+      this._spElbowR.step(targetElbowR + Math.max(0, this._spArmR.velocity * 0.038), dt),
+      8 * DEG2RAD,
+      135 * DEG2RAD
     );
 
-    bones.upperArmL.rotation.set(armL, 0, armOutL);
-    bones.upperArmR.rotation.set(armR, 0, armOutR);
-    bones.forearmL.rotation.set(Math.max(0.08, elbowL), 0, 0.06);
-    bones.forearmR.rotation.set(Math.max(0.08, elbowR), 0, -0.06);
+    bones.upperArmL.rotation.set(armL, armYawL, armOutL);
+    bones.upperArmR.rotation.set(armR, armYawR, armOutR);
+    bones.forearmL.rotation.set(elbowL, 0, 0.04);
+    bones.forearmR.rotation.set(elbowR, 0, -0.04);
+
+    // Subtle contact-aligned wrist orientation: relaxed inward at rest, crisp forward grip on ScaleHooks!
+    const hookWristPitch = -0.18 * this._hooksBlend;
+    const hookWristYaw = 0.22 * this._hooksBlend;
+    const stakeWristPitch = this._stakeAction ? -0.24 * stakeDriveDown : 0;
+    bones.handL.rotation.set(hookWristPitch, hookWristYaw, 0.05);
+    bones.handR.rotation.set(hookWristPitch + stakeWristPitch, -hookWristYaw, -0.05);
 
     // =========================================================================
     // D. SOLVE ANALYTIC 2-BONE LEG IK & UPDATE NOMAD RIG CLOTH / SKIRT
