@@ -940,9 +940,12 @@ export class LeviathanGymEngine {
     this._camTargetVel = new THREE.Vector3(0, 0, 0);
     this._camFov = 54;
     this._camLateralOffset = 0.62;
-    this._camRideDist = 8.8;
+    this._camRideDist = 8.4;
     this._camRideHeight = 3.1;
     this._camRideLat = 0.36;
+    this._camDipOffset = 0;
+    this._camDipVel = 0;
+    this._camFovPunch = 0;
     this._orbitIdleTimer = 2.0;
     this._titleOrbitAngle = 0.45;
     this._trauma = 0;
@@ -1016,7 +1019,7 @@ export class LeviathanGymEngine {
     });
     this._renderer.outputColorSpace = THREE.SRGBColorSpace;
     this._renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this._renderer.toneMappingExposure = 1.04;
+    this._renderer.toneMappingExposure = 1.08;
     this._renderer.setPixelRatio(this._currentDpr);
     this._renderer.setSize(width, height);
     this._renderer.shadowMap.enabled = !this._isSoftwareGl;
@@ -1032,19 +1035,19 @@ export class LeviathanGymEngine {
 
     canvas.addEventListener('webglcontextlost', this._onContextLost);
 
-    // Subtle studio environment reflection map
+    // Subtle studio environment reflection map (restrained so dark bronze-chitin recesses stay crisp)
     const pmrem = new THREE.PMREMGenerator(this._renderer);
     this._envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
     this._scene.environment = this._envRT.texture;
-    this._scene.environmentIntensity = 0.32;
+    this._scene.environmentIntensity = 0.28;
     pmrem.dispose();
 
     // Compute orthonormal light basis for texel-snapped directional shadow frustum
     this._sunRight.crossVectors(this._vUp, this._sunDir).normalize();
     this._sunUp.crossVectors(this._sunDir, this._sunRight).normalize();
 
-    // Tight directional sun shadow frustum (80m x 80m) with acne-free bias/normalBias
-    this._sunLight = new THREE.DirectionalLight(0xffeed0, 2.75);
+    // Warm desert key sun with crisp sun-to-sky contrast (sunlit crests pop against deep sienna trenches)
+    this._sunLight = new THREE.DirectionalLight(0xffe8c2, 3.05);
     this._sunLight.position.copy(this._sunDir).multiplyScalar(130);
     this._sunLight.castShadow = !this._isSoftwareGl;
     this._sunLight.shadow.mapSize.width = this._shadowMapSize;
@@ -1061,8 +1064,8 @@ export class LeviathanGymEngine {
     this._scene.add(this._sunLight);
     this._scene.add(this._sunLight.target);
 
-    // Single primary directional sun + rich warm HemisphereLight fill (eliminates 2nd fullscreen PBR light pass!)
-    const hemi = new THREE.HemisphereLight(0x8db6db, 0xcc8b4e, 1.12);
+    // Clear-sky HemisphereLight fill balanced so sunlit dune crests pop against rich sienna shadows
+    const hemi = new THREE.HemisphereLight(0x7fa8d4, 0x9c5e2b, 0.92);
     this._scene.add(hemi);
 
     // Input manager bound directly to 3D canvas for native Pointer Lock
@@ -1103,13 +1106,17 @@ export class LeviathanGymEngine {
       this._hitstopTimer = 0.025;
     });
     this._events.on('leviathan:breachSlam', (p) => {
-      this._addTrauma(0.45 + (p?.intensity ?? 0.9) * 0.32);
+      const inten = p?.intensity ?? 0.9;
+      this._addTrauma(0.45 + inten * 0.32);
+      this._triggerCameraImpact(14.0 * Math.max(0.7, inten), 4.5);
     });
     this._events.on('leviathan:diveStart', () => {
       this._addTrauma(0.2);
     });
     this._events.on('leviathan:powerCarve', (p) => {
-      this._addTrauma(0.22 * (p?.intensity ?? 0.85));
+      const inten = p?.intensity ?? 0.85;
+      this._addTrauma(0.22 * inten);
+      this._triggerCameraImpact(7.5 * Math.max(0.7, inten), 3.4);
     });
     this._events.on('leviathan:mesaScrape', (p) => {
       this._addTrauma(0.14 + (p?.intensity ?? 0.5) * 0.16);
@@ -1132,12 +1139,14 @@ export class LeviathanGymEngine {
       this._hasDismountCrater = false;
 
       this._addTrauma(0.24);
+      this._triggerCameraImpact(8.0, 3.2);
     });
     this._events.on('leviathan:mounted', () => {
       // Seamless handoff into RIDING camera with zero abrupt yaw/pitch snap!
       this._mountCamHandoffTimer = 0.42;
       this._orbitIdleTimer = 2.0;
       this._addTrauma(0.18);
+      this._triggerCameraImpact(9.5, 2.8);
     });
     this._events.on('leviathan:diveCrater', (crater) => {
       if (crater) {
@@ -1289,9 +1298,12 @@ export class LeviathanGymEngine {
     this._dismountElapsed = 0;
     this._hasDismountCrater = false;
     this._colossusCamBlend = 0;
-    this._camRideDist = 8.8;
+    this._camRideDist = 8.4;
     this._camRideHeight = 3.1;
     this._camRideLat = 0.36;
+    this._camDipOffset = 0;
+    this._camDipVel = 0;
+    this._camFovPunch = 0;
     this._trauma = 0;
 
     this._nomad.root.position.copy(this._nomadPos);
@@ -1384,6 +1396,17 @@ export class LeviathanGymEngine {
   /** @param {number} amount */
   _addTrauma(amount) {
     this._trauma = Math.min(1.0, this._trauma + amount);
+  }
+
+  /**
+   * Applies a brief, tightly critically-damped vertical camera dip and crisp FOV punch
+   * (mathematically zero oscillation / zero jelly wobble, zero mouse-look lag).
+   * @param {number} dipVel Downward velocity impulse (m/s)
+   * @param {number} fovPunch Brief FOV expansion in degrees
+   */
+  _triggerCameraImpact(dipVel, fovPunch) {
+    this._camDipVel = Math.max(-22.0, this._camDipVel - dipVel);
+    this._camFovPunch = Math.min(6.5, Math.max(this._camFovPunch, fovPunch));
   }
 
   _onResize() {
@@ -1755,35 +1778,37 @@ export class LeviathanGymEngine {
         (1 - Math.exp(-carveDisplayRate * dt));
       const apexDisplay = this._state.apexStanceFactor;
 
-      // Athletic crouched brace: lowers into full horizontal flank suspension against 10.5-14m taut cables!
+      // Athletic crouched brace: lowers into full ~80° horizontal flank suspension against 11-13.5m taut cables!
       const duneFlex = Math.sin(this._state.elapsedTime * 5.0) * 0.022 * (1 - diveBrace * 0.6);
       const pelvisY = THREE.MathUtils.clamp(
-        0.78 - diveBrace * 0.28 - surge * 0.03 - carveFactor * 0.08 + duneFlex,
+        0.78 - diveBrace * 0.28 - surge * 0.03 - carveFactor * 0.06 + duneFlex,
         0.48,
         0.84
       );
-      const hipShiftX = -turn * 0.04;
+      // Shift pelvis slightly toward the uphill braced leg during 0.54 rad suspension lean so both legs stay well inside 0.89m maxReach
+      const hipShiftX = -turn * 0.04 + carveSigned * 0.06;
       const hipShiftZ = diveBrace * 0.08 + carveFactor * 0.08;
 
       nom.torsoGroup.position.set(hipShiftX, pelvisY, hipShiftZ);
-      // Forward wind-cutting brace normally; strained horizontal counterweight suspension during [Q] R-Turn!
+      // Forward wind-cutting brace normally; sleek horizontal counterweight line (~80-83°) during [Q] R-Turn!
       const torsoPitch =
         -0.2 - surge * 0.08 - diveBrace * 0.46 + carveFactor * 0.22 + airborne * 0.06;
       const torsoYaw = (pullL - pullR) * 0.26;
-      // In bodyGroup (rotated PI), +Z roll leans outward toward -X (Leviathan Left = outer flank on D/+carveSigned)
-      const torsoRoll = carveSigned * 0.18 - turn * 0.05;
+      // Subtle extra outward torso roll atop the 0.54 rad root lean keeps head/shoulders cleanly horizontal
+      const torsoRoll = carveSigned * 0.06 - turn * 0.04;
       nom.torsoGroup.rotation.set(torsoPitch, torsoYaw, torsoRoll);
       nom.contactShadow.visible = false;
 
-      // === EXACT SURFACE-CONFORMING 2-BONE LEG IK ON COLOSSUS SIDE WALL (0° CREST TO ±85° VERTICAL FLANK!) ===
+      // === EXACT SURFACE-CONFORMING 2-BONE LEG IK ON UPPER-MID FLANK (0° CREST TO ±52.7° FLANK, 0.54 RAD LEAN!) ===
       nom.root.updateMatrixWorld(true);
       this._mInvBody.copy(nom.bodyGroup.matrixWorld).invert();
       this._qInvBody.setFromRotationMatrix(this._mInvBody);
 
       // Sample continuous fractional axial ring position & exact circumferential flank angle (ZERO air gap!)
       const riderSegPos = this._state.leviathanRiderSegPos || RIDER_SEGMENT_INDEX;
-      const saddleCenterAng = THREE.MathUtils.clamp(this._state.leviathanRiderRoll, -1.52, 1.52);
-      const stanceHalfAng = 0.03 + carveFactor * 0.01 + Math.abs(turn) * 0.005;
+      const saddleCenterAng = THREE.MathUtils.clamp(this._state.leviathanRiderRoll, -0.96, 0.96);
+      // Narrow athletic surf-stance during [Q] carve keeps uphill & downhill boots well inside 0.89m leg reach under 0.54 rad lean
+      const stanceHalfAng = 0.026 - carveFactor * 0.008 + Math.abs(turn) * 0.004;
       const latL = saddleCenterAng + stanceHalfAng;
       const latR = saddleCenterAng - stanceHalfAng;
 
@@ -1814,14 +1839,14 @@ export class LeviathanGymEngine {
         this._vNormLWorld.applyQuaternion(this._qInvBody).normalize();
         this._vNormRWorld.applyQuaternion(this._qInvBody).normalize();
 
-        // Athletic staggered footing braced dead-flush against the vertical side carapace at 79-86° horizontal lean!
-        const staggerZ = 0.12 + carveFactor * 0.07;
-        const footLX = THREE.MathUtils.clamp(this._vFootLWorld.x, -0.74, 0.22);
-        const footLY = THREE.MathUtils.clamp(this._vFootLWorld.y, -0.46, pelvisY - 0.1);
+        // Athletic staggered footing braced dead-flush against the 1.11R upper-mid flank under 0.54 rad body lean!
+        const staggerZ = 0.12 + carveFactor * 0.06;
+        const footLX = THREE.MathUtils.clamp(this._vFootLWorld.x, -0.78, 0.34);
+        const footLY = THREE.MathUtils.clamp(this._vFootLWorld.y, -0.54, pelvisY - 0.14);
         const footLZ = staggerZ;
 
-        const footRX = THREE.MathUtils.clamp(this._vFootRWorld.x, -0.22, 0.74);
-        const footRY = THREE.MathUtils.clamp(this._vFootRWorld.y, -0.46, pelvisY - 0.1);
+        const footRX = THREE.MathUtils.clamp(this._vFootRWorld.x, -0.34, 0.78);
+        const footRY = THREE.MathUtils.clamp(this._vFootRWorld.y, -0.54, pelvisY - 0.14);
         const footRZ = -staggerZ;
 
         solveTwoBoneLegIK(hipLX, pelvisY, hipShiftZ, footLX, footLY, footLZ, 0.44, 0.45, this._ikOutL);
@@ -2219,21 +2244,21 @@ export class LeviathanGymEngine {
     // Crisp return behind dorsal crest with zero jelly wobble when releasing [Q]
     const smoothK = 1 - Math.exp(-(carveFactor > 0.05 ? 9.2 : 10.2) * dt);
     const targetDist =
-      8.8 +
+      8.4 +
       this._camZoomBias * 1.4 +
       surge * 1.15 +
       airborne * 2.8 -
       diveDepth * 0.9 -
-      carveFactor * 1.25;
-    // Drop LOW near the displaced 3D sand berm during [Q] to look up at the horizontally suspended rider!
+      carveFactor * 1.4;
+    // Heroic low-flank vantage clear above the +5.15m sand berm looking up at the horizontally suspended rider!
     const targetHeight =
       3.1 +
       surge * 0.24 +
       airborne * 1.15 -
       diveDepth * 0.55 -
-      carveFactor * 4.8;
-    // Swing WIDE laterally onto the active carving flank (-carveSigned frames the outer side wall & 11-14m cables!)
-    const targetLat = 0.36 - turn * 0.55 - carveSigned * 7.85;
+      carveFactor * 2.15;
+    // Position cleanly outside the carving flank (-carveSigned frames the outer armored wall & 11-13.5m cables!)
+    const targetLat = 0.36 - turn * 0.55 - carveSigned * 6.8;
 
     this._camRideDist += (targetDist - this._camRideDist) * smoothK;
     this._camRideHeight += (targetHeight - this._camRideHeight) * smoothK;
@@ -2249,12 +2274,12 @@ export class LeviathanGymEngine {
       anchor.z + cosY * this._camRideDist - sinY * this._camRideLat
     );
 
-    // Side-quarter framing: pull lookAt right onto the suspended rider, long diagonal cables & vertical armored wall
-    const lookFwd = 26.0 + airborne * 6.5 - carveFactor * 16.5;
-    const lookLat = 0.22 - turn * 0.45 + carveSigned * 2.85;
+    // Aim inward across the suspended rider, taut diagonal cables, and giant dark-chitin wall (never outward into empty desert)
+    const lookFwd = 26.0 + airborne * 6.5 - carveFactor * 19.5;
+    const lookLat = 0.22 - turn * 0.45 - carveSigned * 1.85;
     this._vRideTarget.set(
       anchor.x + fwd.x * lookFwd - cosY * lookLat,
-      anchor.y + 1.45 + airborne * 1.6 - diveDepth * 0.65 + carveFactor * 1.45,
+      anchor.y + 1.35 + airborne * 1.6 - diveDepth * 0.65 + carveFactor * 0.45,
       anchor.z + fwd.z * lookFwd + sinY * lookLat
     );
   }
@@ -2600,13 +2625,18 @@ export class LeviathanGymEngine {
       }
     }
 
-    // Prevent camera from clipping below sand dunes (allow low dune vantage on R-turn poster shot & Colossus breach!)
+    // Prevent camera from clipping below sand dunes or inside the +5.15m displaced berm during [Q] carve
     const camGround = this._state.getSandHeight(this._vDesiredCam.x, this._vDesiredCam.z);
+    const carveClearanceBlend = THREE.MathUtils.clamp(
+      (this._state.leviathanCarveFactor - 0.08) / 0.17,
+      0,
+      1
+    );
     const minClearance =
       st === LeviathanState.RIDING && this._state.leviathanDiveDepth > 0.2
         ? 0.65
-        : st === LeviathanState.RIDING && this._state.leviathanCarveFactor > 0.2
-        ? 0.92
+        : st === LeviathanState.RIDING && this._state.leviathanCarveFactor > 0.08
+        ? THREE.MathUtils.lerp(1.05, 4.6, carveClearanceBlend)
         : this._colossusCamBlend > 0.2
         ? 1.05 - this._colossusCamBlend * 0.27
         : 1.05;
@@ -2633,8 +2663,28 @@ export class LeviathanGymEngine {
       this._stepSpringVec3(this._camTarget, this._camTargetVel, this._vDesiredTarget, tgtOmega, dt);
     }
 
-    if (Math.abs(targetFov - this._camFov) > 0.05) {
-      this._camFov += (targetFov - this._camFov) * (1 - Math.exp(-6.5 * dt));
+    // Advance tightly damped Colossus camera weight (critically damped vertical dip + crisp FOV punch, 0 wobble)
+    const dipOmega = 15.0;
+    const dipF = 1.0 + 2.0 * dt * dipOmega;
+    const dipHoo = dt * dipOmega * dipOmega;
+    const dipInv = 1.0 / (dipF + dt * dipHoo);
+    const nextDip = (dipF * this._camDipOffset + dt * this._camDipVel) * dipInv;
+    const nextDipVel = (this._camDipVel - dipHoo * this._camDipOffset) * dipInv;
+    if (Math.abs(nextDip) < 0.0002 && Math.abs(nextDipVel) < 0.002) {
+      this._camDipOffset = 0;
+      this._camDipVel = 0;
+    } else {
+      this._camDipOffset = THREE.MathUtils.clamp(nextDip, -0.55, 0.2);
+      this._camDipVel = nextDipVel;
+    }
+
+    this._camFovPunch *= Math.exp(-9.5 * dt);
+    if (this._camFovPunch < 0.02) this._camFovPunch = 0;
+    const effectiveTargetFov = Math.min(80.0, targetFov + this._camFovPunch);
+
+    if (Math.abs(effectiveTargetFov - this._camFov) > 0.05) {
+      const fovRate = this._camFovPunch > 0.2 ? 12.0 : 6.5;
+      this._camFov += (effectiveTargetFov - this._camFov) * (1 - Math.exp(-fovRate * dt));
       this._camera.fov = this._camFov;
       this._camera.updateProjectionMatrix();
     }
@@ -2655,11 +2705,11 @@ export class LeviathanGymEngine {
     const shakeX = Math.sin(t * 1.13) * (shake * 0.72 + rideMicroRumble) + tremorX;
     const shakeY = Math.cos(t * 1.47) * (shake * 0.58 + rideMicroRumble * 0.8) + tremorY;
 
-    this._camera.position.set(
-      this._camPos.x + shakeX,
-      this._camPos.y + shakeY,
-      this._camPos.z
+    const finalCamY = Math.max(
+      camGround + minClearance * 0.88,
+      this._camPos.y + shakeY + this._camDipOffset
     );
+    this._camera.position.set(this._camPos.x + shakeX, finalCamY, this._camPos.z);
     this._camera.lookAt(this._camTarget);
     if (Math.abs(this._camRoll) > 0.0004) {
       this._camera.rotateZ(this._camRoll);

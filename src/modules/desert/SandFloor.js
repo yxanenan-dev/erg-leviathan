@@ -385,7 +385,9 @@ export class SandFloor {
     this._horizonMesh = null;
     this._horizonGeo = null;
     this._sandMat = null;
+    this._horizonMat = null;
     this._sandShader = null;
+    this._horizonShader = null;
     this._textures = null;
 
     // Live GPU shader uniforms (zero per-frame allocations!)
@@ -485,7 +487,10 @@ export class SandFloor {
     );
     this._sandGeo.rotateX(-Math.PI / 2);
 
-    // 2. Seamless 96x96 outer horizon desert sheet (920m x 920m, recessed -0.55m under inner action grid so zero z-fighting!)
+    // 2. Seamless 96x96 outer horizon desert sheet (920m x 920m):
+    //    Omit all interior triangles inside the active 248m x 248m zone so coarse horizon geometry
+    //    NEVER occludes the -4.25m carved trench, and build a clean perimeter skirt dropping to
+    //    -10.5m beneath _sandMesh while blending smoothly from -0.48m at 129m to 0m at 134m.
     this._horizonGeo = new THREE.PlaneGeometry(
       this._horizonSize,
       this._horizonSize,
@@ -494,14 +499,48 @@ export class SandFloor {
     );
     this._horizonGeo.rotateX(-Math.PI / 2);
     const hPos = this._horizonGeo.attributes.position;
-    const innerHalf = this._gridSize * 0.5 - 6.0;
-    const blendOuter = this._gridSize * 0.5 + 10.0;
-    for (let i = 0; i < hPos.count; i++) {
-      const distEdge = Math.max(Math.abs(hPos.getX(i)), Math.abs(hPos.getZ(i)));
-      if (distEdge < blendOuter) {
-        const t = Math.max(0, Math.min(1, (distEdge - innerHalf) / (blendOuter - innerHalf)));
-        hPos.setY(i, -0.55 * (1.0 - t));
+    const hIdx = this._horizonGeo.index;
+    const hStep = this._horizonSize / this._horizonSegments; // ~9.5833m
+    const ring12 = hStep * 12; // 115.0m
+    const ring13 = hStep * 13; // 124.583m
+
+    // Remove interior triangles strictly inside ring 12 so zero horizon polygons exist inside ±124.5m
+    if (hIdx) {
+      const src = hIdx.array;
+      const kept = [];
+      for (let t = 0; t < src.length; t += 3) {
+        const i0 = src[t];
+        const i1 = src[t + 1];
+        const i2 = src[t + 2];
+        const d0 = Math.max(Math.abs(hPos.getX(i0)), Math.abs(hPos.getZ(i0)));
+        const d1 = Math.max(Math.abs(hPos.getX(i1)), Math.abs(hPos.getZ(i1)));
+        const d2 = Math.max(Math.abs(hPos.getX(i2)), Math.abs(hPos.getZ(i2)));
+        if (d0 >= ring12 - 0.5 && d1 >= ring12 - 0.5 && d2 >= ring12 - 0.5) {
+          kept.push(i0, i1, i2);
+        }
       }
+      this._horizonGeo.setIndex(kept);
+    }
+
+    // Remap inner skirt rings rectilinearly: ring12 -> ±124.5m (y = -10.5m), ring13 -> ±129.0m (y = -0.48m)
+    const remapAxis = (v) => {
+      const av = Math.abs(v);
+      const s = v >= 0 ? 1 : -1;
+      if (Math.abs(av - ring12) < 0.6) return s * 124.5;
+      if (Math.abs(av - ring13) < 0.6) return s * 129.0;
+      return v;
+    };
+    for (let i = 0; i < hPos.count; i++) {
+      const rx = remapAxis(hPos.getX(i));
+      const rz = remapAxis(hPos.getZ(i));
+      const distEdge = Math.max(Math.abs(rx), Math.abs(rz));
+      let yOff = 0.0;
+      if (distEdge <= 125.0) {
+        yOff = -10.5;
+      } else if (distEdge <= 129.6) {
+        yOff = -0.48;
+      }
+      hPos.setXYZ(i, rx, yOff, rz);
     }
     hPos.needsUpdate = true;
 
@@ -514,8 +553,20 @@ export class SandFloor {
       metalness: 0.0,
       envMapIntensity: 0.0,
     });
+    this._installSandShader(this._sandMat, true);
 
-    this._installSandShader(this._sandMat);
+    // Lightweight outer horizon material: keeps ergBaseHeight + uWakeTsunami + desert lighting/haze,
+    // skips the 48-slot uPlowTrail loop completely for locked 60 FPS GPU efficiency!
+    this._horizonMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this._textures.colorMap,
+      bumpMap: this._textures.bumpMap,
+      bumpScale: 0.28,
+      roughness: 0.96,
+      metalness: 0.0,
+      envMapIntensity: 0.0,
+    });
+    this._installSandShader(this._horizonMat, false);
 
     this._sandMesh = new THREE.Mesh(this._sandGeo, this._sandMat);
     this._sandMesh.receiveShadow = true;
@@ -523,7 +574,7 @@ export class SandFloor {
     this._sandMesh.frustumCulled = false;
     this._root.add(this._sandMesh);
 
-    this._horizonMesh = new THREE.Mesh(this._horizonGeo, this._sandMat);
+    this._horizonMesh = new THREE.Mesh(this._horizonGeo, this._horizonMat);
     this._horizonMesh.receiveShadow = false;
     this._horizonMesh.castShadow = false;
     this._horizonMesh.frustumCulled = false;
@@ -540,14 +591,15 @@ export class SandFloor {
   /**
    * Installs True GPU Vertex-Displaced Sand Plowing & Matte Desert PBR Shading:
    * - Exact GPU dune height field matching JS `getSandHeight(x, z)` (0 CPU rebuild cost on snap!)
-   * - 48-slot GPU Plow Trail: carves deep -3.2m..-4.4m canyon trenches & heaves +4.2m..+5.6m twin side berms
-   * - Live churning 3D Bow-Wall (+4.5m..+6.4m) & diving sand-swell collar ahead of the plowing head
-   * - Real 250m Approaching Dune Tsunami (+9.5m..+12.5m rolling sand wave across the desert horizon)
-   * - Single-pass analytical normal recomputation -> sunlit golden-ochre crests (#d69b54), warm amber
-   *   midtones (#b97735), deep sienna trench shadows (#6e411d), ZERO white foam or pale specular glare!
+   * - Active sand sheet (`includePlow=true`): 48-slot GPU Plow Trail (-4.25m canyon trenches, +5.15m
+   *   twin side berms) + live churning 3D Bow-Wall & diving sand-swell collar
+   * - Outer horizon sheet (`includePlow=false`): skips the 48-slot plow loop completely for GPU savings
+   * - Real 250m Approaching Dune Tsunami (+13.0m..+15.5m rolling sand wave with crisp leeward sienna shadow)
+   * - Directional sun in-scattering aerial haze + ultra-subtle dry golden quartz crest micro-sparkle (#f7cf86)
    * @param {THREE.MeshStandardMaterial} material
+   * @param {boolean} [includePlow=true]
    */
-  _installSandShader(material) {
+  _installSandShader(material, includePlow = true) {
     const sunDir = this._sunDir;
     const plowTrail = this._state.plowTrailPosRad;
     const plowHead = this._state.plowHead;
@@ -559,59 +611,16 @@ export class SandFloor {
     const rippleTex = this._textures.bumpMap;
     const uvScale = this._uvScale;
 
-    material.onBeforeCompile = (shader) => {
-      shader.uniforms.uSunDir = { value: sunDir };
-      shader.uniforms.uPlowTrail = { value: plowTrail };
-      shader.uniforms.uPlowActive = uPlowActive;
-      shader.uniforms.uPlowHead = { value: plowHead };
-      shader.uniforms.uPlowDir = { value: plowDir };
-      shader.uniforms.uWakeTsunami = uWakeTsunami;
-      shader.uniforms.uWakeDir = uWakeDir;
-      shader.uniforms.uTime = uTime;
-      shader.uniforms.uUvScale = { value: uvScale };
-      shader.uniforms.uRippleMap = { value: rippleTex };
-      this._sandShader = shader;
-
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          #define ERG_PLOW_COUNT ${PLOW_TRAIL_COUNT}
+    const plowUniformDecls = includePlow
+      ? `#define ERG_PLOW_COUNT ${PLOW_TRAIL_COUNT}
           uniform vec4 uPlowTrail[ERG_PLOW_COUNT];
           uniform float uPlowActive;
           uniform vec4 uPlowHead;
-          uniform vec4 uPlowDir;
-          uniform vec4 uWakeTsunami;
-          uniform vec2 uWakeDir;
-          uniform float uTime;
-          uniform float uUvScale;
-          varying vec3 vErgWorldPos;
-          varying vec3 vErgWorldNormal;
-          varying float vErgTrench;
-          varying float vErgBerm;
+          uniform vec4 uPlowDir;`
+      : '';
 
-          float ergBaseHeight(vec2 p) {
-            float p1 = p.x * 0.0115 + p.y * 0.0085;
-            float warp1 = sin(p.x * 0.006 - p.y * 0.009) * 1.15;
-            float ridge1 = sin(p1 + warp1);
-            float primary = (ridge1 + 0.16 * sin(2.0 * (p1 + warp1))) * 5.8;
-            float p2 = p.x * 0.0072 - p.y * 0.0145 + cos(p.x * 0.0045 + p.y * 0.0055) * 0.85;
-            float secondary = cos(p2) * 3.4;
-            float macro = sin(p.x * 0.0038 + 0.6) * cos(p.y * 0.0041 - 0.4) * 2.9;
-            float drift = sin(p.x * 0.026 + p.y * 0.019) * 0.65 + cos(p.x * 0.018 - p.y * 0.028) * 0.45;
-            return primary + secondary + macro + drift;
-          }
-
-          // Single-pass GPU sand displacement + analytical gradient (dh/dx, dh/dz) for 60 FPS!
-          void ergEvalPlowAndWake(vec2 p, out float outH, out vec2 outGrad, out float outTrench, out float outBerm) {
-            float trenchH = 0.0;
-            vec2 trenchGrad = vec2(0.0);
-            float bermH = 0.0;
-            vec2 bermGrad = vec2(0.0);
-            float trenchMask = 0.0;
-            float bermMask = 0.0;
-
-            // 1. 48-slot Carved Trench (-3.2m..-4.4m) + Massive Displaced Side Berms (+4.2m..+5.6m)
+    const plowEvalBlock = includePlow
+      ? `// 1. 48-slot Carved Trench (-3.2m..-4.25m) + Massive Displaced Side Berms (+4.2m..+5.15m)
             if (uPlowActive > 0.5) {
               for (int i = 0; i < ERG_PLOW_COUNT; i++) {
                 vec4 tr = uPlowTrail[i];
@@ -651,9 +660,6 @@ export class SandFloor {
                 }
               }
             }
-
-            float extraH = 0.0;
-            vec2 extraGrad = vec2(0.0);
 
             // 2. Live Churning 3D Bow-Wall (+4.5m..+6.4m) & Diving Sand Mound ahead of plowing head
             if (uPlowHead.w > 0.05) {
@@ -696,9 +702,68 @@ export class SandFloor {
                   }
                 }
               }
-            }
+            }`
+      : '';
 
-            // 3. Towering 250m Approaching Sand-Dune Tsunami Wave (+9.5m..+12.5m rolling dune crest!)
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uSunDir = { value: sunDir };
+      if (includePlow) {
+        shader.uniforms.uPlowTrail = { value: plowTrail };
+        shader.uniforms.uPlowActive = uPlowActive;
+        shader.uniforms.uPlowHead = { value: plowHead };
+        shader.uniforms.uPlowDir = { value: plowDir };
+      }
+      shader.uniforms.uWakeTsunami = uWakeTsunami;
+      shader.uniforms.uWakeDir = uWakeDir;
+      shader.uniforms.uTime = uTime;
+      shader.uniforms.uUvScale = { value: uvScale };
+      shader.uniforms.uRippleMap = { value: rippleTex };
+      if (includePlow) {
+        this._sandShader = shader;
+      } else {
+        this._horizonShader = shader;
+      }
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          ${plowUniformDecls}
+          uniform vec4 uWakeTsunami;
+          uniform vec2 uWakeDir;
+          uniform float uTime;
+          uniform float uUvScale;
+          varying vec3 vErgWorldPos;
+          varying vec3 vErgWorldNormal;
+          varying float vErgTrench;
+          varying float vErgBerm;
+
+          float ergBaseHeight(vec2 p) {
+            float p1 = p.x * 0.0115 + p.y * 0.0085;
+            float warp1 = sin(p.x * 0.006 - p.y * 0.009) * 1.15;
+            float ridge1 = sin(p1 + warp1);
+            float primary = (ridge1 + 0.16 * sin(2.0 * (p1 + warp1))) * 5.8;
+            float p2 = p.x * 0.0072 - p.y * 0.0145 + cos(p.x * 0.0045 + p.y * 0.0055) * 0.85;
+            float secondary = cos(p2) * 3.4;
+            float macro = sin(p.x * 0.0038 + 0.6) * cos(p.y * 0.0041 - 0.4) * 2.9;
+            float drift = sin(p.x * 0.026 + p.y * 0.019) * 0.65 + cos(p.x * 0.018 - p.y * 0.028) * 0.45;
+            return primary + secondary + macro + drift;
+          }
+
+          // Single-pass GPU sand displacement + analytical gradient (dh/dx, dh/dz) for 60 FPS!
+          void ergEvalPlowAndWake(vec2 p, out float outH, out vec2 outGrad, out float outTrench, out float outBerm) {
+            float trenchH = 0.0;
+            vec2 trenchGrad = vec2(0.0);
+            float bermH = 0.0;
+            vec2 bermGrad = vec2(0.0);
+            float trenchMask = 0.0;
+            float bermMask = 0.0;
+            float extraH = 0.0;
+            vec2 extraGrad = vec2(0.0);
+
+            ${plowEvalBlock}
+
+            // 3. Towering 250m Approaching Sand-Dune Tsunami Wave (+13.0m..+15.5m rolling dune crest!)
             if (uWakeTsunami.w > 0.1) {
               vec2 dW = p - uWakeTsunami.xy;
               float rW = max(18.0, uWakeTsunami.z);
@@ -717,21 +782,21 @@ export class SandFloor {
                 if (q < 3.6) {
                   float env = exp(-q * 1.25);
                   float ripple = 0.88 + 0.12 * sin(along * 0.18 - uTime * 9.0);
-                  float prowSharp = 1.0 + 0.22 * exp(-uA * uA * 4.5);
+                  float prowSharp = 1.0 + 0.28 * exp(-uA * uA * 4.5);
                   float hCrest = uWakeTsunami.w * env * ripple * prowSharp;
 
                   // Trailing plowed canyon behind the surging subterranean tsunami dome
                   float tAlong = (along + rW * 1.28) / (rW * 0.78);
                   float tAcross = across / (rW * 0.65);
                   float tEnv = along < -rW * 0.25 ? exp(-(tAlong * tAlong + tAcross * tAcross)) : 0.0;
-                  float hTrough = -uWakeTsunami.w * 0.36 * tEnv;
+                  float hTrough = -uWakeTsunami.w * 0.42 * tEnv;
 
                   extraH += hCrest + hTrough;
                   float dCrestAcross = (-2.5 * uA * invLat) * hCrest;
                   float dCrestAlong = (-2.5 * uF * invFwd) * hCrest;
                   extraGrad += wRight * dCrestAcross + wFwd * dCrestAlong;
-                  bermMask = max(bermMask, env * 0.95);
-                  trenchMask = max(trenchMask, tEnv * 0.85);
+                  bermMask = max(bermMask, env * 1.0);
+                  trenchMask = max(trenchMask, tEnv * 0.92);
                 }
               }
             }
@@ -826,19 +891,63 @@ export class SandFloor {
 
           // Deep carved 3D trench: rich shadowed sienna sand interior (newly overturned damp/deep sand)
           if (vErgTrench > 0.01) {
-            vec3 trenchCol = diffuseColor.rgb * vec3(0.62, 0.48, 0.34);
-            diffuseColor.rgb = mix(diffuseColor.rgb, trenchCol, min(vErgTrench * 0.78, 0.68));
+            vec3 trenchCol = diffuseColor.rgb * vec3(0.56, 0.42, 0.28);
+            diffuseColor.rgb = mix(diffuseColor.rgb, trenchCol, min(vErgTrench * 0.84, 0.74));
           }
 
-          // Heaving 3D berm crest: warm sunlit golden-ochre on sunward slope, rich sienna on leeward shadow
+          // Heaving 3D berm & 250m tsunami crest: sunlit golden-ochre sunward slope, deep sienna leeward shadow
           if (vErgBerm > 0.01) {
             float bermSun = clamp(dot(ergN, uSunDir), 0.0, 1.0);
-            vec3 bermTint = mix(vec3(0.78, 0.56, 0.34), vec3(1.06, 0.88, 0.58), bermSun);
-            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * bermTint, min(vErgBerm * 0.75, 0.65));
+            float leeShadow = smoothstep(0.52, 0.04, bermSun);
+            vec3 bermTint = mix(vec3(0.50, 0.30, 0.14), vec3(1.12, 0.91, 0.58), smoothstep(0.06, 0.84, bermSun));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * bermTint, min(vErgBerm * 0.86, 0.78));
+            diffuseColor.rgb *= mix(1.0, 0.74, leeShadow * min(vErgBerm, 1.0));
           }`
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `// Ultra-subtle dry golden quartz micro-sparkle (#f7cf86) strictly on high sun-facing dune crests
+          // Masked OFF inside carved trenches and faded smoothly with distance — never white or wet!
+          vec3 ergToCam = cameraPosition - vErgWorldPos;
+          float ergCamDist = length(ergToCam);
+          float ergQuartzDist = smoothstep(92.0, 14.0, ergCamDist);
+          float ergCrestMask = smoothstep(0.56, 0.92, ergHeightT)
+            * smoothstep(0.46, 0.86, dot(ergN, uSunDir))
+            * (1.0 - smoothstep(0.02, 0.22, vErgTrench))
+            * ergQuartzDist;
+          if (ergCrestMask > 0.005) {
+            vec2 qCell = floor(vErgWorldPos.xz * 7.5);
+            float qH1 = fract(sin(dot(qCell, vec2(127.1, 311.7))) * 43758.5453);
+            float qH2 = fract(sin(dot(qCell, vec2(269.5, 183.3))) * 43758.5453);
+            float qGate = step(0.84, fract(qH1 * 17.3 + qH2 * 9.1));
+            vec3 qMicroN = normalize(ergN + vec3((qH1 - 0.5) * 0.58, 0.0, (qH2 - 0.5) * 0.58));
+            vec3 ergHalf = normalize(uSunDir + ergToCam / max(ergCamDist, 0.001));
+            float qGlint = pow(max(dot(qMicroN, ergHalf), 0.0), 42.0) * qGate;
+            outgoingLight += vec3(0.93, 0.63, 0.24) * qGlint * ergCrestMask * 0.34;
+          }
+          #include <opaque_fragment>`
+        )
+        .replace(
+          '#include <fog_fragment>',
+          `#ifdef USE_FOG
+            #ifdef FOG_EXP2
+              float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+            #else
+              float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+            #endif
+            // Directional desert aerial perspective: warmer golden-amber sun in-scattering toward uSunDir,
+            // cooler dusty ochre away from sun for 200m monumental depth
+            vec3 ergViewRay = normalize(vErgWorldPos - cameraPosition);
+            float ergSunScatter = pow(max(dot(ergViewRay, uSunDir), 0.0), 2.5);
+            vec3 ergAntiSunFog = fogColor * vec3(0.95, 0.94, 0.97);
+            vec3 ergSunInScatterFog = fogColor * vec3(1.10, 1.03, 0.88);
+            vec3 ergDirectionalFog = mix(ergAntiSunFog, ergSunInScatterFog, ergSunScatter);
+            gl_FragColor.rgb = mix( gl_FragColor.rgb, ergDirectionalFog, fogFactor );
+          #endif`
         );
     };
-    material.customProgramCacheKey = () => 'erg-sand-gpu-plow-v6-60fps';
+    material.customProgramCacheKey = () =>
+      includePlow ? 'erg-sand-gpu-plow-v7-60fps' : 'erg-horizon-gpu-wake-v7-60fps';
   }
 
   /**
@@ -880,18 +989,24 @@ export class SandFloor {
           vec3 d = normalize(vWorldDir);
           float elev = max(d.y, 0.0);
 
-          // Broad seamless horizon veil matching FogExp2 (#dca86e) exactly at elev <= 0.04
+          // Broad seamless horizon veil matching directional desert in-scattering haze at elev <= 0.04
+          float sunDot = max(dot(d, uSunDir), 0.0);
+          float sunScatter = pow(sunDot, 2.5);
+          vec3 directionalHorizon = mix(
+            uHorizonColor * vec3(0.92, 0.90, 0.94),
+            uHorizonColor * vec3(1.16, 1.04, 0.82),
+            sunScatter
+          );
           float tMid = smoothstep(0.02, 0.34, elev);
           float tZen = smoothstep(0.26, 0.88, elev);
-          vec3 sky = mix(uHorizonColor, uMidSkyColor, tMid);
+          vec3 sky = mix(directionalHorizon, uMidSkyColor, tMid);
           sky = mix(sky, uZenithColor, tZen);
 
           // Subtle solar halo above horizon (fades smoothly into horizon haze)
-          float sunDot = max(dot(d, uSunDir), 0.0);
-          float sunGlow = pow(sunDot, 10.0) * 0.28 + pow(sunDot, 72.0) * 0.45;
+          float sunGlow = pow(sunDot, 10.0) * 0.24 + pow(sunDot, 72.0) * 0.42;
           float sunDisc = smoothstep(0.9985, 0.9994, sunDot);
           float aboveHorizon = smoothstep(-0.02, 0.08, d.y);
-          sky += uSunColor * (sunGlow + sunDisc * 1.9) * aboveHorizon;
+          sky += uSunColor * (sunGlow + sunDisc * 1.85) * aboveHorizon;
 
           gl_FragColor = vec4(sky, 1.0);
           #include <tonemapping_fragment>
@@ -1452,7 +1567,8 @@ export class SandFloor {
 
     if (this._state.wakeActive && this._state.wakeAmplitude > 0.1) {
       const farFactor = Math.min(1.0, (this._state.approachDistance || 0) / 185.0);
-      const peakAmp = Math.max(9.5, this._state.wakeAmplitude) * (1.02 + farFactor * 0.24);
+      const baseAmp = Math.max(13.0, this._state.wakeAmplitude * 1.28);
+      const peakAmp = Math.min(15.5, baseAmp + farFactor * 2.4);
       this._uWakeTsunami.value.set(
         this._state.wakePosition.x,
         this._state.wakePosition.z,
@@ -1496,6 +1612,7 @@ export class SandFloor {
     this._sandGeo?.dispose();
     this._horizonGeo?.dispose();
     this._sandMat?.dispose();
+    this._horizonMat?.dispose();
     this._fgSandGeo?.dispose();
     this._fgSandMat?.dispose();
     this._fgSandTex?.dispose();
