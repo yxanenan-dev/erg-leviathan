@@ -56,6 +56,8 @@ export class GameState {
     this.getSandHeight = () => 0;
     /** @type {(x: number, z: number, out: THREE.Vector3) => THREE.Vector3} */
     this.getSandNormal = (_x, _z, out) => out.set(0, 1, 0);
+    /** @type {(x: number, z: number) => number} */
+    this.getDisplacedSandHeight = (x, z) => this.getSandHeight(x, z);
 
     // Solid mesa obstacle descriptors published by SandFloor (zero module coupling)
     /** @type {Array<{ x: number, z: number, radius: number, rx?: number, rz?: number, yaw?: number, height?: number }>} */

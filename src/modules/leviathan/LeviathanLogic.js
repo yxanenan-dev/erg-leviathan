@@ -917,7 +917,7 @@ export class LeviathanStateMachine {
       this.wakeZ += this.approachDirZ * this.speed * dt;
       this.wakeY = this.getSandHeight(this.wakeX, this.wakeZ);
       this.wakeActive = true;
-      this.wakeAmplitude = 10.6 + Math.sin(this.elapsedTime * 7.2) * 1.4;
+      this.wakeAmplitude = 9.5 + Math.sin(this.elapsedTime * 7.2) * 0.9;
       this.wakeRadius = 34.0;
 
       this.headYaw = Math.atan2(this.approachDirX, this.approachDirZ);
@@ -998,11 +998,11 @@ export class LeviathanStateMachine {
       }
       head.y = cruiseTargetY + heightOffset;
 
-      // Fade out tsunami wake bulge as the Colossus erupts into full view
+      // Collapse approaching sand wake rapidly over 0.25s so no solid sand roof hovers over the erupting Leviathan
       this.wakeX = head.x;
       this.wakeZ = head.z;
-      this.wakeAmplitude = Math.max(0, (1 - u * 1.5) * 10.6);
-      this.wakeActive = this.wakeAmplitude > 0.1;
+      this.wakeAmplitude = Math.max(0, (1 - this.stateTime / 0.25) * 9.5);
+      this.wakeActive = this.wakeAmplitude > 0.05;
 
       solveSpineChain(
         this.nodes,
@@ -1129,17 +1129,25 @@ export class LeviathanStateMachine {
       const diveTapped = Boolean(inputs.diveTapped);
       const powerCarveHeld = Boolean(inputs.powerCarve);
 
-      const steerResp = powerCarveHeld ? 12.0 : 5.8;
-      this.turnInput += (rawSteer - this.turnInput) * (1 - Math.exp(-steerResp * dt));
-
-      // REAL EXTREME SIDE-FLANK SUSPENSION & WHIPPING "R-TURN" ([Q] + [A]/[D]):
-      // - [Q] + [A]/[D]: full 1.0 swing -> ±78°-85° vertical flank wall + 10.5-14m taut cables + 2.6x whip yaw!
-      // - [Q] alone: swings aggressively out to active/last turn flank (0.82 -> ±65° flank, NEVER stiff upright!)
       const diveSuppress = Math.max(0, 1 - this.diveDepth * 3.5);
       const absSteer = Math.abs(rawSteer);
       if (absSteer > 0.08) {
         this.lastTurnSign = Math.sign(rawSteer);
       }
+
+      // Always drive a real carving turn when [Q] Power-Carve is held:
+      // - [Q] + [A]/[D]: full 1.0 steer + 2.65x razor-sharp whip yaw rate
+      // - [Q] alone: active banking carve in `lastTurnSign` (effectiveTurn = lastTurnSign * 0.65)
+      const activeCarve = powerCarveHeld && diveSuppress > 0.05;
+      const effectiveTurn = activeCarve
+        ? absSteer > 0.08
+          ? rawSteer
+          : this.lastTurnSign * 0.65
+        : rawSteer;
+
+      const steerResp = activeCarve ? 12.0 : 5.8;
+      this.turnInput += (effectiveTurn - this.turnInput) * (1 - Math.exp(-steerResp * dt));
+
       const speedReady = Math.max(0, Math.min(1, (this.speed - 12.0) / 12.0));
       let targetCarve = 0;
       let targetSigned = 0;
@@ -1149,8 +1157,8 @@ export class LeviathanStateMachine {
             targetCarve = 1.0 * diveSuppress;
             targetSigned = Math.sign(rawSteer) * targetCarve;
           } else {
-            // Default to swinging aggressively out to ±65° on last turn flank whenever [Q] is held!
-            targetCarve = 0.82 * diveSuppress;
+            // Smooth active carve suspension on last turn flank whenever [Q] is held!
+            targetCarve = 0.86 * diveSuppress;
             targetSigned = this.lastTurnSign * targetCarve;
           }
         } else if (absSteer > 0.08) {
@@ -1166,25 +1174,27 @@ export class LeviathanStateMachine {
       this.carveSigned += (targetSigned - this.carveSigned) * (1 - Math.exp(-signedRate * dt));
       this.straightLeanFactor = 0;
 
-      const hardPowerCarveNow = powerCarveHeld && absSteer > 0.15 && diveSuppress > 0.45;
-      if (hardPowerCarveNow && !this._carveActivePrev) {
-        // Immediate explosive whip-turn angular yaw impulse for razor-sharp R-Turn entry!
-        const impulseDir = -Math.sign(rawSteer);
-        this.headYawRate += impulseDir * 0.56;
+      const carveActiveNow = powerCarveHeld && diveSuppress > 0.45;
+      const hardPowerCarveNow = carveActiveNow && absSteer > 0.15;
+      if (carveActiveNow && !this._carveActivePrev) {
+        // Immediate angular yaw impulse for crisp carve entry (stronger on [Q]+[A]/[D])
+        const carveDir = absSteer > 0.08 ? Math.sign(rawSteer) : this.lastTurnSign;
+        const impulseMag = absSteer > 0.08 ? 0.56 : 0.34;
+        this.headYawRate += -carveDir * impulseMag;
         this.onEvent('leviathan:powerCarve', {
-          direction: Math.sign(rawSteer),
-          intensity: 0.85 + speedReady * 0.15,
+          direction: carveDir,
+          intensity: (absSteer > 0.08 ? 0.85 : 0.68) + speedReady * 0.15,
         });
       }
-      this._carveActivePrev = hardPowerCarveNow;
+      this._carveActivePrev = carveActiveNow;
 
-      // Inverse dorsal-plate steering physics:
-      // Pressing D (+rawSteer, Steer Right) pulls LEFT ScaleHook & pries LEFT dorsal plates (pryLeft),
-      // pressing A (-rawSteer, Steer Left) pulls RIGHT ScaleHook & pries RIGHT dorsal plates (pryRight).
+      // Inverse dorsal-plate steering physics driven by effectiveTurn:
+      // Turning Right (+effectiveTurn) pulls LEFT ScaleHook & pries LEFT dorsal plates (pryLeft),
+      // turning Left (-effectiveTurn) pulls RIGHT ScaleHook & pries RIGHT dorsal plates (pryRight).
       const diveRetract = Math.max(0, Math.min(1, Math.max(this.diveDepth * 1.15, this.sandSubmersion)));
       const pryAllowed = Math.max(0, 1 - diveRetract);
-      const targetPryL = (rawSteer > 0.05 ? Math.min(1, rawSteer) : 0) * pryAllowed;
-      const targetPryR = (rawSteer < -0.05 ? Math.min(1, -rawSteer) : 0) * pryAllowed;
+      const targetPryL = (effectiveTurn > 0.05 ? Math.min(1, effectiveTurn) : 0) * pryAllowed;
+      const targetPryR = (effectiveTurn < -0.05 ? Math.min(1, -effectiveTurn) : 0) * pryAllowed;
       const pryBlend = 1 - Math.exp(-(diveRetract > 0.2 ? 12.0 : 7.2) * dt);
       this.pryLeft += (targetPryL - this.pryLeft) * pryBlend;
       this.pryRight += (targetPryR - this.pryRight) * pryBlend;
@@ -1260,6 +1270,8 @@ export class LeviathanStateMachine {
         this.targetSpeed = MIN_RIDE_SPEED;
       } else if (hardPowerCarveNow) {
         this.targetSpeed = Math.max(this.speed, 39.0);
+      } else if (carveActiveNow) {
+        this.targetSpeed = Math.max(this.speed, 34.0);
       } else if (surge && throttle >= 0) {
         this.targetSpeed = MAX_RIDE_SPEED;
       } else if (throttle > 0.1) {
@@ -1271,7 +1283,7 @@ export class LeviathanStateMachine {
       const accelRate =
         this.breachBoostTimer > 0 && this.targetSpeed > this.speed
           ? 5.5
-          : hardPowerCarveNow
+          : carveActiveNow
           ? 5.2
           : this.targetSpeed > this.speed
           ? 2.2
@@ -1282,12 +1294,16 @@ export class LeviathanStateMachine {
         Math.min(1.45, (this.speed - DEFAULT_RIDE_SPEED) / (MAX_RIDE_SPEED - DEFAULT_RIDE_SPEED))
       );
 
-      // Explosive Instant Whip "R-Turn" Steering (2.6x sharper yaw rate on [Q]+A/D!)
+      // Explosive Instant Whip "R-Turn" Steering (2.6x sharper yaw rate on [Q]+A/D, active carve on [Q] alone!)
       const baseYawRate = 0.52 - Math.min(1, this.surgeFactor) * 0.06;
-      const whipMult = powerCarveHeld && absSteer > 0.08 ? 1.0 + this.carveFactor * 1.65 : 1.0;
+      const whipMult = activeCarve
+        ? absSteer > 0.08
+          ? 1.0 + this.carveFactor * 1.65
+          : 1.0 + this.carveFactor * 0.85
+        : 1.0;
       const maxYawRate = baseYawRate * whipMult;
       const desiredYawRate = -this.turnInput * maxYawRate;
-      const yawResponse = powerCarveHeld && absSteer > 0.08 ? 11.5 : 3.2;
+      const yawResponse = activeCarve ? (absSteer > 0.08 ? 11.5 : 7.8) : 3.2;
       this.headYawRate += (desiredYawRate - this.headYawRate) * (1 - Math.exp(-yawResponse * dt));
       this.headYaw += this.headYawRate * dt;
 

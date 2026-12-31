@@ -2279,8 +2279,8 @@ export class LeviathanSystem {
 
     // Dynamic cable extension: 6.22 (~3.8m) -> 8.77 (~11-13.5m diagonal taut cables during [Q] R-Turn!)
     this._riderSegPos = 6.22 + absCarve * 2.55;
-    // Upper-mid flank footing: ±49.3° on [Q]+A/D (±40.4° on [Q] alone), clamped at ±52.7° (0.92 rad)
-    const saddleAngle = THREE.MathUtils.clamp(carveSigned * 0.86, -0.92, 0.92);
+    // Upper-mid flank footing: ±48.1° on [Q]+A/D (±41.4° on [Q] alone), clamped at ±51.6° (0.90 rad), clear above berm
+    const saddleAngle = THREE.MathUtils.clamp(carveSigned * 0.84, -0.9, 0.9);
     this._riderRoll = saddleAngle;
 
     this.sampleDorsalSurface(this._riderSegPos, saddleAngle, this._riderPos, this._vUp);
@@ -2305,9 +2305,9 @@ export class LeviathanSystem {
     this._mBasis.makeBasis(this._vRight, this._vUp, this._vC);
     this._riderQuat.setFromRotationMatrix(this._mBasis);
 
-    // True horizontal body suspension tilt (~31° beyond the 49° surface normal => ~80° total
-    // outward lean straining back against the 11-13.5m taut diagonal cables!)
-    const extraOutwardTilt = -carveSigned * 0.54;
+    // True horizontal counterweight suspension tilt (~32° beyond the 48° surface normal => ~80° total
+    // outward lean paired with the ~71° turned rappelling stance against the 11-13.5m taut cables!)
+    const extraOutwardTilt = -carveSigned * 0.56;
     if (Math.abs(extraOutwardTilt) > 0.0005) {
       this._qRiderRoll.setFromAxisAngle(this._vC, extraOutwardTilt);
       this._riderQuat.premultiply(this._qRiderRoll);

@@ -471,6 +471,7 @@ export class SandFloor {
     // Register terrain queries into GameState so sibling modules stay decoupled
     this._state.getSandHeight = getSandHeight;
     this._state.getSandNormal = getSandNormal;
+    this._state.getDisplacedSandHeight = (x, z) => this.getDisplacedSandHeight(x, z);
 
     const maxAniso = context.renderer
       ? Math.min(context.renderer.capabilities.getMaxAnisotropy(), 4)
@@ -552,6 +553,7 @@ export class SandFloor {
       roughness: 0.96,
       metalness: 0.0,
       envMapIntensity: 0.0,
+      side: THREE.DoubleSide,
     });
     this._installSandShader(this._sandMat, true);
 
@@ -565,6 +567,7 @@ export class SandFloor {
       roughness: 0.96,
       metalness: 0.0,
       envMapIntensity: 0.0,
+      side: THREE.DoubleSide,
     });
     this._installSandShader(this._horizonMat, false);
 
@@ -589,12 +592,157 @@ export class SandFloor {
   }
 
   /**
+   * Computes the clamped broad rolling approaching wave peak amplitude (8.5–10.5m max,
+   * smoothly collapsing to 0 on breach) shared identically by GPU shader & CPU hitbox.
+   * @returns {number}
+   */
+  _computeWakePeakAmp() {
+    if (!this._state || !this._state.wakeActive || this._state.wakeAmplitude <= 0.05) {
+      return 0.0;
+    }
+    const farFactor = Math.min(1.0, (this._state.approachDistance || 0) / 185.0);
+    return Math.min(10.5, this._state.wakeAmplitude * (0.86 + farFactor * 0.14));
+  }
+
+  /**
+   * Zero-allocation single-source-of-truth CPU mirror of the GPU vertex shader's
+   * `ergBaseHeight + ergEvalPlowAndWake`: includes 48-slot carved trenches (-4.25m) &
+   * heaving side berms (+5.15m), live churning bow-wall/dive mound, and approaching sand wave.
+   * Guarantees Nomad footsteps & camera clearance match the rendered sand mesh to the millimeter.
+   * @param {number} x World X in meters
+   * @param {number} z World Z in meters
+   * @returns {number} True displaced world Y height in meters
+   */
+  getDisplacedSandHeight(x, z) {
+    const baseH = getSandHeight(x, z);
+    const st = this._state;
+    if (!st) return baseH;
+
+    let trenchH = 0.0;
+    let bermH = 0.0;
+
+    // 1. Exact mirror of 48-slot Carved Trench (-4.25m) & Displaced Side Berms (+5.15m)
+    const trail = st.plowTrailPosRad;
+    if (st.plowTrailActive && trail) {
+      for (let i = 0; i < PLOW_TRAIL_COUNT; i++) {
+        const tr = trail[i];
+        const w = tr.w;
+        if (w > 0.01) {
+          const dx = x - tr.x;
+          const dz = z - tr.y;
+          const r = tr.z > 4.0 ? tr.z : 4.0;
+          const distSq = dx * dx + dz * dz;
+          const maxR = r * 2.45;
+          if (distSq < maxR * maxR) {
+            const dist = Math.sqrt(distSq > 0.01 ? distSq : 0.01);
+            const nd = dist / r;
+            if (nd < 1.15) {
+              const u = 1.0 - nd / 1.15;
+              const hT = -4.25 * u * u * w;
+              if (hT < trenchH) trenchH = hT;
+            }
+            const bDelta = (nd - 1.38) / 0.44;
+            const hB = 5.15 * Math.exp(-bDelta * bDelta) * w;
+            if (hB > bermH) bermH = hB;
+          }
+        }
+      }
+    }
+
+    let extraH = 0.0;
+    const time = st.elapsedTime || 0.0;
+
+    // 2. Exact mirror of Live Churning 3D Bow-Wall & Diving Sand Mound
+    const ph = st.plowHead;
+    const pd = st.plowDir;
+    if (ph && pd && ph.w > 0.05) {
+      const dxH = x - ph.x;
+      const dzH = z - ph.y;
+      const rH = ph.z > 5.0 ? ph.z : 5.0;
+      const distSqH = dxH * dxH + dzH * dzH;
+      const maxRH = rH * 2.65;
+      if (distSqH < maxRH * maxRH) {
+        const fxRaw = pd.x + 0.0001;
+        const fzRaw = pd.y;
+        const fLen = Math.hypot(fxRaw, fzRaw) || 1.0;
+        const fx = fxRaw / fLen;
+        const fz = fzRaw / fLen;
+        const rx = -fz;
+        const rz = fx;
+        const along = dxH * fx + dzH * fz;
+        const across = dxH * rx + dzH * rz;
+        const churn = 0.88 + 0.12 * Math.sin(across * 0.34 + time * 7.5);
+        const bowAmp = (4.6 + pd.z * 1.45 + pd.w * 1.65) * ph.w;
+
+        const aShift = (along - rH * 0.62) / (rH * 0.78);
+        const cShift = across / (rH * 1.32);
+        const bowEnv = Math.exp(-(aShift * aShift + cShift * cShift));
+        const hBow = bowAmp * bowEnv * churn;
+        if (hBow > 0.02) {
+          extraH += hBow;
+        }
+
+        if (pd.w > 0.05) {
+          const distH = Math.sqrt(distSqH > 0.01 ? distSqH : 0.01);
+          const ndH = distH / rH;
+          const dRing = (ndH - 1.25) / 0.52;
+          const rEnv = Math.exp(-dRing * dRing);
+          const hDive = 5.4 * pd.w * rEnv * churn;
+          if (hDive > 0.02) {
+            extraH += hDive;
+          }
+        }
+      }
+    }
+
+    // 3. Exact mirror of Broad Rolling Approaching Sand Wave (8.5–10.5m max, collapses in 0.25s on breach)
+    const wakeAmp = this._computeWakePeakAmp();
+    if (wakeAmp > 0.05) {
+      const dxW = x - st.wakePosition.x;
+      const dzW = z - st.wakePosition.z;
+      const rW = Math.max(24.0, st.wakeRadius || 34.0);
+      const maxRW = rW * 2.85;
+      if (dxW * dxW + dzW * dzW < maxRW * maxRW) {
+        const wfxRaw = (st.leviathanForward.x || 0.0) + 0.0001;
+        const wfzRaw = st.leviathanForward.z || 1.0;
+        const wfLen = Math.hypot(wfxRaw, wfzRaw) || 1.0;
+        const wfx = wfxRaw / wfLen;
+        const wfz = wfzRaw / wfLen;
+        const wrx = -wfz;
+        const wrz = wfx;
+        const along = dxW * wfx + dzW * wfz;
+        const across = dxW * wrx + dzW * wrz;
+        const invLat = 1.0 / (rW * 1.05);
+        const invFwd = 1.0 / (rW * 1.55);
+        const sAlong = along + rW * 0.35;
+        const uA = across * invLat;
+        const uF = sAlong * invFwd;
+        const q = uA * uA + uF * uF;
+        if (q < 3.6) {
+          const env = Math.exp(-q * 1.25);
+          const ripple = 0.88 + 0.12 * Math.sin(along * 0.18 - time * 9.0);
+          const prowSharp = 1.0 + 0.08 * Math.exp(-uA * uA * 3.0);
+          const hCrest = wakeAmp * env * ripple * prowSharp;
+
+          const tAlong = (along + rW * 1.28) / (rW * 0.78);
+          const tAcross = across / (rW * 0.65);
+          const tEnv = along < -rW * 0.25 ? Math.exp(-(tAlong * tAlong + tAcross * tAcross)) : 0.0;
+          const hTrough = -wakeAmp * 0.38 * tEnv;
+          extraH += hCrest + hTrough;
+        }
+      }
+    }
+
+    return baseH + trenchH + bermH + extraH;
+  }
+
+  /**
    * Installs True GPU Vertex-Displaced Sand Plowing & Matte Desert PBR Shading:
    * - Exact GPU dune height field matching JS `getSandHeight(x, z)` (0 CPU rebuild cost on snap!)
    * - Active sand sheet (`includePlow=true`): 48-slot GPU Plow Trail (-4.25m canyon trenches, +5.15m
    *   twin side berms) + live churning 3D Bow-Wall & diving sand-swell collar
    * - Outer horizon sheet (`includePlow=false`): skips the 48-slot plow loop completely for GPU savings
-   * - Real 250m Approaching Dune Tsunami (+13.0m..+15.5m rolling sand wave with crisp leeward sienna shadow)
+   * - Broad natural 250m Approaching Rolling Sand Wave (8.5–10.5m max, smooth 0.25s breach collapse)
    * - Directional sun in-scattering aerial haze + ultra-subtle dry golden quartz crest micro-sparkle (#f7cf86)
    * @param {THREE.MeshStandardMaterial} material
    * @param {boolean} [includePlow=true]
@@ -763,8 +911,8 @@ export class SandFloor {
 
             ${plowEvalBlock}
 
-            // 3. Towering 250m Approaching Sand-Dune Tsunami Wave (+13.0m..+15.5m rolling dune crest!)
-            if (uWakeTsunami.w > 0.1) {
+            // 3. Broad Natural Approaching Sand-Dune Wave (8.5–10.5m rolling dune crest, collapses smoothly on breach)
+            if (uWakeTsunami.w > 0.05) {
               vec2 dW = p - uWakeTsunami.xy;
               float rW = max(18.0, uWakeTsunami.z);
               float maxRW = rW * 2.85;
@@ -773,7 +921,7 @@ export class SandFloor {
                 vec2 wRight = vec2(-wFwd.y, wFwd.x);
                 float along = dot(dW, wFwd);
                 float across = dot(dW, wRight);
-                float invLat = 1.0 / (rW * 0.88);
+                float invLat = 1.0 / (rW * 1.05);
                 float invFwd = 1.0 / (rW * 1.55);
                 float sAlong = along + rW * 0.35;
                 float uA = across * invLat;
@@ -782,14 +930,14 @@ export class SandFloor {
                 if (q < 3.6) {
                   float env = exp(-q * 1.25);
                   float ripple = 0.88 + 0.12 * sin(along * 0.18 - uTime * 9.0);
-                  float prowSharp = 1.0 + 0.28 * exp(-uA * uA * 4.5);
+                  float prowSharp = 1.0 + 0.08 * exp(-uA * uA * 3.0);
                   float hCrest = uWakeTsunami.w * env * ripple * prowSharp;
 
-                  // Trailing plowed canyon behind the surging subterranean tsunami dome
+                  // Trailing plowed canyon behind the surging subterranean dune swell
                   float tAlong = (along + rW * 1.28) / (rW * 0.78);
                   float tAcross = across / (rW * 0.65);
                   float tEnv = along < -rW * 0.25 ? exp(-(tAlong * tAlong + tAcross * tAcross)) : 0.0;
-                  float hTrough = -uWakeTsunami.w * 0.42 * tEnv;
+                  float hTrough = -uWakeTsunami.w * 0.38 * tEnv;
 
                   extraH += hCrest + hTrough;
                   float dCrestAcross = (-2.5 * uA * invLat) * hCrest;
@@ -1565,10 +1713,8 @@ export class SandFloor {
     this._uPlowActive.value = this._state.plowTrailActive ? 1.0 : 0.0;
     this._uTime.value = this._state.elapsedTime;
 
-    if (this._state.wakeActive && this._state.wakeAmplitude > 0.1) {
-      const farFactor = Math.min(1.0, (this._state.approachDistance || 0) / 185.0);
-      const baseAmp = Math.max(13.0, this._state.wakeAmplitude * 1.28);
-      const peakAmp = Math.min(15.5, baseAmp + farFactor * 2.4);
+    const peakAmp = this._computeWakePeakAmp();
+    if (peakAmp > 0.05) {
       this._uWakeTsunami.value.set(
         this._state.wakePosition.x,
         this._state.wakePosition.z,
