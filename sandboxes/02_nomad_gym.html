@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>The Erg — Nomad Wayfarer &amp; Gear Gym</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=JetBrains+Mono:wght@500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+      }
+    </script>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #231912;
+        color: #f6ead7;
+        font-family: 'Barlow Condensed', system-ui, sans-serif;
+        user-select: none;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      #viewport {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        cursor: grab;
+      }
+
+      #viewport:active {
+        cursor: grabbing;
+      }
+
+      /* === MINIMAL SINGLE-LINE BOTTOM HUD BAR (Matches Session 1 Aesthetic) === */
+      .hud-bar {
+        position: fixed;
+        bottom: 18px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 10;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        max-width: min(1240px, 97vw);
+        padding: 8px 14px;
+        background: rgba(18, 13, 9, 0.82);
+        border: 1px solid rgba(226, 157, 68, 0.36);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+        pointer-events: none;
+        white-space: nowrap;
+      }
+
+      .hud-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 2px 8px;
+        background: rgba(226, 157, 68, 0.14);
+        border: 1px solid rgba(226, 157, 68, 0.45);
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.7rem;
+        font-weight: 600;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        color: #f5ba61;
+      }
+
+      .hud-badge.masked {
+        background: rgba(190, 172, 144, 0.14);
+        border-color: rgba(206, 188, 158, 0.48);
+        color: #dfd0b6;
+      }
+
+      .hud-badge.inspect {
+        background: rgba(136, 51, 41, 0.28);
+        border-color: rgba(235, 132, 92, 0.58);
+        color: #ffd3a8;
+      }
+
+      .hud-gear-tag {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.68rem;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #e3c89c;
+      }
+
+      .hud-sep {
+        width: 1px;
+        height: 15px;
+        background: rgba(226, 157, 68, 0.26);
+        flex-shrink: 0;
+      }
+
+      .hud-keys {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 0.7rem;
+        font-weight: 500;
+        letter-spacing: 0.01em;
+        color: #efe1cb;
+      }
+
+      .hud-seismic {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+
+      .hud-seismic-label {
+        font-size: 0.72rem;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: #c7a982;
+      }
+
+      .hud-meter-track {
+        width: 84px;
+        height: 7px;
+        background: rgba(246, 234, 215, 0.14);
+        border: 1px solid rgba(226, 157, 68, 0.3);
+        overflow: hidden;
+      }
+
+      .hud-meter-fill {
+        height: 100%;
+        width: 0%;
+        background: #e29d44;
+        transition: width 60ms linear, background-color 140ms ease;
+      }
+
+      .hud-fps {
+        font-family: 'JetBrains Mono', monospace;
+        font-variant-numeric: tabular-nums;
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: #cbb08b;
+        min-width: 44px;
+        text-align: right;
+      }
+
+      @media (max-width: 960px) {
+        .hud-bar {
+          gap: 10px;
+          padding: 8px 12px;
+        }
+        .hud-keys {
+          font-size: 0.66rem;
+        }
+        .hud-meter-track {
+          width: 60px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="viewport" aria-label="Nomad Wayfarer 3D Sandbox"></main>
+
+    <div class="hud-bar" role="status" aria-live="polite">
+      <span id="hud-state-badge" class="hud-badge">IDLE</span>
+      <span id="hud-gear-tag" class="hud-gear-tag" style="display: none"></span>
+      <span class="hud-sep" aria-hidden="true"></span>
+      <span class="hud-keys">
+        WASD Move · Shift Sprint · [C] Drift-Step · Space Jump · [E] PulseStake · [F] ScaleHooks · [V] Inspect
+      </span>
+      <span class="hud-sep" aria-hidden="true"></span>
+      <div class="hud-seismic" title="Live Seismic Vibration Signature">
+        <span id="hud-seismic-label" class="hud-seismic-label">Seismic</span>
+        <div class="hud-meter-track">
+          <div id="hud-seismic-fill" class="hud-meter-fill"></div>
+        </div>
+      </div>
+      <span id="hud-fps" class="hud-fps">60 FPS</span>
+    </div>
+
+    <script type="module">
+      import { NomadGymEngine } from '../src/engines/NomadGymEngine.js';
+
+      const elBadge = document.getElementById('hud-state-badge');
+      const elGear = document.getElementById('hud-gear-tag');
+      const elSeismicLabel = document.getElementById('hud-seismic-label');
+      const elSeismicFill = document.getElementById('hud-seismic-fill');
+      const elFps = document.getElementById('hud-fps');
+
+      const STATE_LABELS = {
+        IDLE: 'IDLE',
+        WALK: 'WALK',
+        SPRINT: 'SPRINT',
+        DRIFT_STEP: 'DRIFT-STEP',
+        JUMP: 'AIRBORNE',
+        SLIDE: 'DUNE SLIDE',
+        PLANT_STAKE: 'PLANT STAKE',
+        RETRIEVE_STAKE: 'RETRIEVE',
+      };
+
+      const engine = new NomadGymEngine({
+        container: document.getElementById('viewport'),
+        onHudUpdate(snap) {
+          const isInspect = snap.cameraMode === 'INSPECT';
+          const label = isInspect
+            ? `INSPECT · ${STATE_LABELS[snap.nomadState] || snap.nomadState}`
+            : STATE_LABELS[snap.nomadState] || snap.nomadState;
+          elBadge.textContent = label;
+          elBadge.classList.toggle('masked', snap.driftStepActive && !isInspect);
+          elBadge.classList.toggle('inspect', isInspect);
+
+          const gearParts = [];
+          if (snap.scaleHooksState === 'DUAL_HAND_READY') gearParts.push('HOOKS');
+          if (snap.pulseStakeState === 'PLANTED_IN_WORLD') gearParts.push('STAKE LIVE');
+          if (gearParts.length > 0) {
+            elGear.textContent = gearParts.join(' · ');
+            elGear.style.display = 'inline';
+          } else {
+            elGear.style.display = 'none';
+          }
+
+          const sig = Math.max(0, Math.min(1, snap.seismicSignature || 0));
+          elSeismicFill.style.width = `${Math.round(sig * 100)}%`;
+          if (snap.driftStepActive && sig < 0.12) {
+            elSeismicFill.style.backgroundColor = '#b9a68a';
+            elSeismicLabel.textContent = 'Masked';
+          } else if (sig > 0.68) {
+            elSeismicFill.style.backgroundColor = '#ffaa33';
+            elSeismicLabel.textContent = 'Seismic';
+          } else {
+            elSeismicFill.style.backgroundColor = '#e29d44';
+            elSeismicLabel.textContent = 'Seismic';
+          }
+
+          elFps.textContent = `${snap.fps} FPS`;
+        },
+      });
+
+      engine.init();
+      window.addEventListener('beforeunload', () => engine.dispose());
+    </script>
+  </body>
+</html>

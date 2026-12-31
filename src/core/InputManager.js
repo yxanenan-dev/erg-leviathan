@@ -78,6 +78,11 @@ export class InputManager {
         return 'driftStep';
       case 'KeyQ':
         return 'apexStance';
+      case 'KeyV':
+        return 'cameraMode';
+      case 'ControlLeft':
+      case 'ControlRight':
+        return 'crouch';
       case 'KeyP':
         return 'pause';
       case 'Escape':

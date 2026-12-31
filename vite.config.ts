@@ -31,6 +31,8 @@ export default defineConfig(() => {
             ['src/core', 'src/core'],
             ['src/modules', 'src/modules'],
             ['src/gym', 'src/gym'],
+            ['src/systems', 'src/systems'],
+            ['src/engines', 'src/engines'],
           ];
           for (const [srcRel, distRel] of copyPairs) {
             const from = path.resolve(__dirname, srcRel);

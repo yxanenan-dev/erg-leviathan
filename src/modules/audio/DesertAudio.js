@@ -155,6 +155,13 @@ export class DesertAudio {
       this._events.on('nomad:landed', (p) => this._playSandLand(p?.impactSpeed ?? 8.0)),
       this._events.on('nomad:driftScuff', (p) => this._playDriftScuff(p?.intensity ?? 0.65)),
       this._events.on('nomad:stagger', (p) => this._playStagger(p?.intensity ?? 0.8)),
+      this._events.on('nomad:footstep', (p) =>
+        this._playSandFootstep(p?.intensity ?? 0.55, Boolean(p?.sprint))
+      ),
+      this._events.on('nomad:jump', () => this._playSandJump()),
+      this._events.on('nomad:hooksToggle', (p) => this._playHooksToggle(Boolean(p?.drawn))),
+      this._events.on('nomad:stakePlant', () => this._playStakeDrive(true)),
+      this._events.on('nomad:stakeRetrieve', () => this._playStakeDrive(false)),
       this._events.on('audio:muteChanged', ({ muted }) => this.setMuted(muted))
     );
   }
@@ -787,6 +794,142 @@ export class DesertAudio {
   }
 
   /**
+   * Soft dry sand footstep crunch (walk vs sprint weight).
+   * @param {number} intensity
+   * @param {boolean} sprint
+   */
+  _playSandFootstep(intensity = 0.55, sprint = false) {
+    if (!this._ready()) return;
+    const ctx = this._ctx;
+    const now = ctx.currentTime;
+    const lvl = Math.max(0.2, Math.min(1.0, intensity)) * (sprint ? 1.15 : 0.78);
+    const dur = sprint ? 0.13 : 0.11;
+
+    // Soft low heel weight in sand
+    const lowSrc = ctx.createBufferSource();
+    lowSrc.buffer = this._buffers.brownBuf;
+    const lowLP = ctx.createBiquadFilter();
+    lowLP.type = 'lowpass';
+    lowLP.frequency.value = sprint ? 190 : 145;
+    const lowGain = ctx.createGain();
+    lowGain.gain.setValueAtTime(0.001, now);
+    lowGain.gain.linearRampToValueAtTime(0.18 * lvl, now + 0.012);
+    lowGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    lowSrc.connect(lowLP);
+    lowLP.connect(lowGain);
+    lowGain.connect(this._masterGain);
+    lowSrc.start(now, Math.random() * 2.2, dur + 0.03);
+
+    // Dry granular sand crunch
+    const gritSrc = ctx.createBufferSource();
+    gritSrc.buffer = this._buffers.pinkBuf;
+    const gritBP = ctx.createBiquadFilter();
+    gritBP.type = 'bandpass';
+    gritBP.frequency.setValueAtTime((sprint ? 1320 : 1040) + Math.random() * 220, now);
+    gritBP.frequency.exponentialRampToValueAtTime(480, now + dur);
+    gritBP.Q.value = 1.25;
+    const gritGain = ctx.createGain();
+    gritGain.gain.setValueAtTime(0.001, now);
+    gritGain.gain.linearRampToValueAtTime(0.16 * lvl, now + 0.015);
+    gritGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    gritSrc.connect(gritBP);
+    gritBP.connect(gritGain);
+    gritGain.connect(this._masterGain);
+    gritSrc.start(now, Math.random() * 2.2, dur + 0.03);
+  }
+
+  /**
+   * Soft dry sand launch scuff on jump takeoff.
+   */
+  _playSandJump() {
+    if (!this._ready()) return;
+    const ctx = this._ctx;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this._buffers.pinkBuf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(640, now);
+    bp.frequency.exponentialRampToValueAtTime(1280, now + 0.14);
+    bp.Q.value = 1.1;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.22, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this._masterGain);
+    src.start(now, Math.random() * 2.0, 0.2);
+  }
+
+  /**
+   * Subtle forged-bronze ScaleHooks draw/stow clink + rope rustle.
+   * @param {boolean} drawn
+   */
+  _playHooksToggle(drawn) {
+    if (!this._ready()) return;
+    const ctx = this._ctx;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this._buffers.whiteBuf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(drawn ? 2150 : 1580, now);
+    bp.frequency.exponentialRampToValueAtTime(drawn ? 3100 : 1120, now + 0.075);
+    bp.Q.value = 5.5;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.18, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this._masterGain);
+    src.start(now, Math.random() * 0.6, 0.12);
+  }
+
+  /**
+   * Driving or retrieving the bronze PulseStake in dry desert sand.
+   * @param {boolean} planting
+   */
+  _playStakeDrive(planting) {
+    if (!this._ready()) return;
+    const ctx = this._ctx;
+    const now = ctx.currentTime;
+
+    // Bronze shaft metallic scrape
+    const metalSrc = ctx.createBufferSource();
+    metalSrc.buffer = this._buffers.whiteBuf;
+    const metalBP = ctx.createBiquadFilter();
+    metalBP.type = 'bandpass';
+    metalBP.frequency.setValueAtTime(planting ? 1420 : 1780, now);
+    metalBP.frequency.exponentialRampToValueAtTime(planting ? 720 : 2250, now + 0.12);
+    metalBP.Q.value = 4.2;
+    const metalGain = ctx.createGain();
+    metalGain.gain.setValueAtTime(0.001, now);
+    metalGain.gain.linearRampToValueAtTime(0.15, now + 0.01);
+    metalGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    metalSrc.connect(metalBP);
+    metalBP.connect(metalGain);
+    metalGain.connect(this._masterGain);
+    metalSrc.start(now, Math.random() * 0.6, 0.16);
+
+    // Compacted sand penetration thud
+    const sandSrc = ctx.createBufferSource();
+    sandSrc.buffer = this._buffers.brownBuf;
+    const sandLP = ctx.createBiquadFilter();
+    sandLP.type = 'lowpass';
+    sandLP.frequency.value = planting ? 220 : 320;
+    const sandGain = ctx.createGain();
+    sandGain.gain.setValueAtTime(0.001, now);
+    sandGain.gain.linearRampToValueAtTime(planting ? 0.34 : 0.22, now + 0.014);
+    sandGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    sandSrc.connect(sandLP);
+    sandLP.connect(sandGain);
+    sandGain.connect(this._masterGain);
+    sandSrc.start(now, Math.random() * 2.0, 0.24);
+  }
+
+  /**
    * Modulates continuous wind, sand-parting shear, tectonic seismic tremor, and
    * dorsal plate pry grating based on live GameState (zero allocations).
    * @param {number} dt
@@ -833,23 +976,34 @@ export class DesertAudio {
     }
 
     // 1. Desert Wind bed: eerie dry breeze when still -> rushing wind at 35-51 m/s;
-    //    heroic wind-roar swell during Apex Stance; muffles while diving!
+    //    heroic wind-roar swell during Apex Stance; subtle cloth flutter on foot sprint/slide; muffles while diving!
     const apexFactor =
       st === LeviathanState.RIDING ? Math.max(0, Math.min(1, this._state.apexStanceFactor || 0)) : 0;
+    const onFootRush =
+      st !== LeviathanState.RIDING
+        ? Math.min(1.0, (this._state.nomadSpeed || 0) / 11.0) * 0.45 +
+          (this._state.nomadSlideIntensity || 0) * 0.35
+        : 0;
     const muffleFactor = 1.0 - Math.max(diveDepth, submersion) * 0.68;
     const windGain =
-      (0.065 + breezeSwell * 0.032 + speedNorm * 0.19 + apexFactor * 0.145) *
+      (0.065 + breezeSwell * 0.032 + speedNorm * 0.19 + apexFactor * 0.145 + onFootRush * 0.08) *
       (0.72 + muffleFactor * 0.28);
-    const windFreq = (210 + breezeSwell * 95 + speedNorm * 340 + apexFactor * 240) * muffleFactor;
+    const windFreq =
+      (210 + breezeSwell * 95 + speedNorm * 340 + apexFactor * 240 + onFootRush * 150) *
+      muffleFactor;
     const windLPFreq =
-      820 + speedNorm * 950 + apexFactor * 720 - Math.max(diveDepth, submersion) * 780;
+      820 +
+      speedNorm * 950 +
+      apexFactor * 720 +
+      onFootRush * 420 -
+      Math.max(diveDepth, submersion) * 780;
 
     this._windGain.gain.setTargetAtTime(windGain, now, 0.12);
     this._windBP.frequency.setTargetAtTime(Math.max(95, windFreq), now, 0.12);
     this._windLP.frequency.setTargetAtTime(Math.max(220, windLPFreq), now, 0.1);
 
     // 2. Sand-Parting Shear bed: massive rushing gritty sand roar while riding,
-    //    intensifies on hard carving turns, drops slightly when airborne, muffles when submerged!
+    //    or crisp sunlit granular dune-slide hiss when Nomad slides down steep dunes!
     let shearGain = 0.0005;
     let shearFreq = 620;
     let shearLP = 2200;
@@ -862,6 +1016,11 @@ export class DesertAudio {
       const prox = 1 - Math.min(1, this._state.distanceToLeviathan / 110);
       shearGain = 0.005 + prox * 0.14;
       shearFreq = 580 + prox * 380;
+    } else if (this._state.nomadSliding && (this._state.nomadSlideIntensity || 0) > 0.03) {
+      const slideI = Math.min(1.0, this._state.nomadSlideIntensity || 0);
+      shearGain = 0.035 + slideI * 0.22;
+      shearFreq = 780 + slideI * 680;
+      shearLP = 2400 + slideI * 1300;
     }
     this._shearGain.gain.setTargetAtTime(shearGain, now, 0.1);
     this._shearBP.frequency.setTargetAtTime(Math.max(180, shearFreq), now, 0.1);

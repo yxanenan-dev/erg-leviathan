@@ -80,6 +80,19 @@ export class GameState {
     this.driftStepActive = false;
     this.seismicSignature = 0; // 0..1 ground vibration signature (flattens during Drift-Step)
     this.apexStanceFactor = 0; // 0..1 Power-Carve R-Turn flank suspension intensity while riding
+    /** @type {'IDLE' | 'WALK' | 'SPRINT' | 'DRIFT_STEP' | 'JUMP' | 'SLIDE' | 'PLANT_STAKE' | 'RETRIEVE_STAKE'} */
+    this.nomadState = 'IDLE';
+    this.nomadSliding = false;
+    this.nomadSlideIntensity = 0;
+    this.nomadSlopeAngle = 0;
+    /** @type {'BACK_MOUNTED' | 'IN_HAND' | 'PLANTED_IN_WORLD'} */
+    this.pulseStakeState = 'BACK_MOUNTED';
+    /** @type {'BELT_STOWED' | 'DUAL_HAND_READY'} */
+    this.scaleHooksState = 'BELT_STOWED';
+    /** @type {'THIRD_PERSON' | 'INSPECT'} */
+    this.cameraMode = 'THIRD_PERSON';
+    this.windDirection = new THREE.Vector3(0.76, 0.0, 0.65).normalize();
+    this.windStrength = 1.0;
 
     // Leviathan shared state
     /** @type {string} */
