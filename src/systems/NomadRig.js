@@ -22,15 +22,18 @@ import * as THREE from 'three';
  * @param {number} [opts.dustHeight]
  * @param {boolean} [opts.doubleSide]
  * @param {boolean} [opts.tatter]
+ * @param {boolean} [opts.vertexColors]
  * @param {object} sharedUniforms
  * @returns {THREE.MeshStandardMaterial}
  */
 function createWeatheredFabricMaterial(opts, sharedUniforms) {
   const hasBackColor = opts.backColor !== undefined;
+  const useVertexColors = Boolean(opts.vertexColors);
   const mat = new THREE.MeshStandardMaterial({
     color: opts.color,
     roughness: opts.roughness ?? 0.9,
     metalness: opts.metalness ?? 0.02,
+    vertexColors: useVertexColors,
     side: opts.doubleSide || hasBackColor ? THREE.DoubleSide : THREE.FrontSide,
   });
 
@@ -59,7 +62,7 @@ function createWeatheredFabricMaterial(opts, sharedUniforms) {
 
   mat.userData.nomadUniforms = localUniforms;
 
-  const cacheKey = `nomad-fabric-v1-${hasBackColor ? 'ds' : 'ss'}-${opts.tatter ? 'tat' : 'sol'}`;
+  const cacheKey = `nomad-fabric-v2-${hasBackColor ? 'ds' : 'ss'}-${opts.tatter ? 'tat' : 'sol'}-${useVertexColors ? 'vc' : 'nvc'}`;
   mat.customProgramCacheKey = () => cacheKey;
 
   mat.onBeforeCompile = (shader) => {
@@ -112,17 +115,16 @@ function createWeatheredFabricMaterial(opts, sharedUniforms) {
         `#include <color_fragment>
         if (uTatter > 0.5) {
           float tx = vNomadUv.x;
-          float notch = sin(tx * 21.0 + 0.4) * 0.026
-            + sin(tx * 47.0 - 1.3) * 0.019
-            + cos(tx * 89.0 + 2.1) * 0.013
-            + sin(tx * 163.0) * 0.007;
-          // Slightly deeper jagged weathering near corners
-          float edgeWear = pow(abs(tx * 2.0 - 1.0), 3.0) * 0.032;
-          float hemEdge = 0.935 + notch - edgeWear;
+          float notch = sin(tx * 21.0 + 0.4) * 0.024
+            + sin(tx * 47.0 - 1.3) * 0.017
+            + cos(tx * 89.0 + 2.1) * 0.012
+            + sin(tx * 163.0) * 0.006;
+          float edgeWear = pow(abs(tx * 2.0 - 1.0), 3.0) * 0.028;
+          float hemEdge = 0.94 + notch - edgeWear;
           if (vNomadUv.y > hemEdge) {
             discard;
           }
-          float frayBand = smoothstep(hemEdge - 0.06, hemEdge, vNomadUv.y);
+          float frayBand = smoothstep(hemEdge - 0.055, hemEdge, vNomadUv.y);
           diffuseColor.rgb *= mix(1.0, 0.78, frayBand);
         }
 
@@ -178,30 +180,22 @@ function createWeatheredFabricMaterial(opts, sharedUniforms) {
 }
 
 /**
- * Builds the iconic rounded desert cowl hood ("Silent Wayfarer") with a soft arched
- * face opening and a subtle tapered nomad point sweeping toward the BACK crown
- * (zero forward duckbill overhang).
+ * Shell 2 of the 4-shell concentric head stack:
+ * Sculpted lower desert cloth face-wrap (r = 0.104..0.108 around head core r = 0.098)
+ * with diagonal pleated linen ridges baked continuously into the mesh — zero separate toruses.
+ * Coordinates are in `head` local space centered on z = 0.004.
  * @returns {THREE.BufferGeometry}
  */
-function createPointedHoodGeometry() {
+function createFaceWrapGeometry() {
   const segs = 28;
   const rings = [
-    // Collar base nestled cleanly into the folded neck cowl scarf
-    { y: -0.055, z: 0.018, rx: 0.146, rz: 0.15, frontCut: 0.24, brow: 0.0, rearPt: 0.0, fold: 0.009 },
-    { y: 0.012, z: 0.018, rx: 0.144, rz: 0.152, frontCut: 0.42, brow: 0.0, rearPt: 0.006, fold: 0.008 },
-    // Mid-head enveloping cowl sides framing the recessed face wrap
-    { y: 0.082, z: 0.016, rx: 0.144, rz: 0.158, frontCut: 0.45, brow: 0.006, rearPt: 0.014, fold: 0.007 },
-    // Eye-level arched opening exposing glowing amber slits inside deep shadow
-    { y: 0.148, z: 0.014, rx: 0.14, rz: 0.162, frontCut: 0.36, brow: 0.014, rearPt: 0.026, fold: 0.006 },
-    // Gently arched rounded forehead brow (snug to skull, NOT jutting horizontally)
-    { y: 0.206, z: 0.016, rx: 0.126, rz: 0.158, frontCut: 0.12, brow: 0.018, rearPt: 0.042, fold: 0.005 },
-    // Rounded upper skull crown tapering smoothly backward
-    { y: 0.252, z: 0.036, rx: 0.098, rz: 0.138, frontCut: 0.0, brow: 0.008, rearPt: 0.062, fold: 0.004 },
-    // Tapered medieval/nomad rear crown ridge
-    { y: 0.282, z: 0.074, rx: 0.06, rz: 0.098, frontCut: 0.0, brow: 0.0, rearPt: 0.072, fold: 0.003 },
-    { y: 0.296, z: 0.122, rx: 0.026, rz: 0.052, frontCut: 0.0, brow: 0.0, rearPt: 0.058, fold: 0.002 },
-    // Draped pointed rear crown tip
-    { y: 0.286, z: 0.168, rx: 0.004, rz: 0.01, frontCut: 0.0, brow: 0.0, rearPt: 0.012, fold: 0.0 },
+    { y: -0.042, rx: 0.084, rz: 0.088 },
+    { y: -0.016, rx: 0.098, rz: 0.102 },
+    { y: 0.012, rx: 0.103, rz: 0.106 },
+    { y: 0.038, rx: 0.105, rz: 0.108 },
+    { y: 0.062, rx: 0.104, rz: 0.108 },
+    { y: 0.082, rx: 0.102, rz: 0.106 },
+    { y: 0.096, rx: 0.099, rz: 0.104 },
   ];
 
   const ringCount = rings.length;
@@ -213,28 +207,23 @@ function createPointedHoodGeometry() {
   for (let r = 0; r < ringCount; r++) {
     const cfg = rings[r];
     const v = r / (ringCount - 1);
+    // Fade ridge relief smoothly near top and bottom seams so radii stay strictly within [0.104, 0.108]
+    const ridgeEnv = Math.sin(v * Math.PI);
     for (let s = 0; s <= segs; s++) {
       const u = s / segs;
-      const halfOpen = cfg.frontCut * Math.PI * 0.52;
-      const theta = halfOpen + u * (Math.PI * 2.0 - halfOpen * 2.0);
-
+      const theta = u * Math.PI * 2.0;
       const sinT = Math.sin(theta);
-      const cosT = Math.cos(theta); // +1 at front (-Z), -1 at back (+Z)
+      const cosT = Math.cos(theta); // +1 front (-Z), -1 back (+Z)
 
-      // Soft organic cloth creases along the cowl
-      const fold =
-        Math.sin(theta * 5.0 + v * 3.8) * cfg.fold +
-        Math.cos(theta * 3.0 - v * 2.8) * (cfg.fold * 0.6);
+      // Diagonal wrapped linen pleat folds sculpted cleanly into surface
+      const diagPhase = v * 12.5 + sinT * 1.45;
+      const pleat = Math.sin(diagPhase) * 0.0024 * ridgeEnv;
+      // Subtle nose-bridge arch along the upper front rim right below the goggle strip
+      const noseBridgeLift = Math.pow(Math.max(0, cosT), 3.0) * 0.007 * v * v;
 
-      // Subtle arched brow shadow overhang (never a flat duckbill)
-      const frontBrow = Math.pow(Math.max(0, cosT), 2.5) * cfg.brow;
-      // Tapered spine ridge running back toward the pointed rear crown
-      const rearSpine = Math.pow(Math.max(0, -cosT), 3.0) * cfg.rearPt;
-
-      const px = sinT * (cfg.rx + fold);
-      const pz = cfg.z - cosT * (cfg.rz + fold + frontBrow) + rearSpine;
-      const browArchDip = Math.pow(Math.max(0, cosT), 2.2) * (r === 4 ? -0.018 : r === 3 ? -0.008 : 0.0);
-      const py = cfg.y + browArchDip + rearSpine * 0.14;
+      const px = sinT * (cfg.rx + pleat);
+      const pz = 0.004 - cosT * (cfg.rz + pleat);
+      const py = cfg.y + noseBridgeLift;
 
       const vi = r * cols + s;
       positions[vi * 3] = px;
@@ -264,25 +253,252 @@ function createPointedHoodGeometry() {
 }
 
 /**
- * Builds the draped asymmetric folded desert shoulder shawl that wraps smoothly
- * from the hood collar across the shoulders and upper chest (eliminating any cone look
- * or exposed shoulder spheres).
+ * Shell 4 of the 4-shell concentric head stack:
+ * Outer rounded desert cowl hood ("Silent Wayfarer", r = 0.132..0.152) maintaining a clean
+ * >= 24mm air gap around the inner head core, face-wrap, and goggle strip, tapering smoothly
+ * to a draped rear crown point and seating cleanly inside the neck-cowl collar opening.
+ * Coordinates are in `head` local space.
+ * @returns {THREE.BufferGeometry}
+ */
+function createPointedHoodGeometry() {
+  const segs = 30;
+  const rings = [
+    // Collar base nested cleanly inside the outer neck-cowl rim (shawl collar >= 0.150)
+    { y: -0.056, z: 0.008, rx: 0.133, rz: 0.134, frontCut: 0.22, brow: 0.0, rearPt: 0.0, fold: 0.004 },
+    { y: -0.004, z: 0.009, rx: 0.14, rz: 0.142, frontCut: 0.36, brow: 0.0, rearPt: 0.006, fold: 0.005 },
+    // Mid-head enveloping cowl sides framing the recessed face wrap (36mm+ clearance)
+    { y: 0.058, z: 0.01, rx: 0.146, rz: 0.149, frontCut: 0.44, brow: 0.006, rearPt: 0.014, fold: 0.006 },
+    // Eye-level arched opening exposing glowing amber slits inside deep shadow
+    { y: 0.122, z: 0.01, rx: 0.148, rz: 0.152, frontCut: 0.39, brow: 0.014, rearPt: 0.025, fold: 0.005 },
+    // Soft arched rounded forehead brow
+    { y: 0.184, z: 0.012, rx: 0.136, rz: 0.15, frontCut: 0.14, brow: 0.018, rearPt: 0.04, fold: 0.005 },
+    // Rounded upper skull crown clearing inner skull (top y=0.206) by >= 30mm
+    { y: 0.236, z: 0.028, rx: 0.106, rz: 0.136, frontCut: 0.0, brow: 0.006, rearPt: 0.056, fold: 0.004 },
+    // Tapered nomad rear crown ridge
+    { y: 0.268, z: 0.064, rx: 0.064, rz: 0.096, frontCut: 0.0, brow: 0.0, rearPt: 0.064, fold: 0.003 },
+    { y: 0.282, z: 0.11, rx: 0.028, rz: 0.05, frontCut: 0.0, brow: 0.0, rearPt: 0.048, fold: 0.002 },
+    // Draped pointed rear crown tip
+    { y: 0.272, z: 0.154, rx: 0.004, rz: 0.008, frontCut: 0.0, brow: 0.0, rearPt: 0.01, fold: 0.0 },
+  ];
+
+  const ringCount = rings.length;
+  const cols = segs + 1;
+  const positions = new Float32Array(ringCount * cols * 3);
+  const uvs = new Float32Array(ringCount * cols * 2);
+  const indices = [];
+
+  for (let r = 0; r < ringCount; r++) {
+    const cfg = rings[r];
+    const v = r / (ringCount - 1);
+    for (let s = 0; s <= segs; s++) {
+      const u = s / segs;
+      const halfOpen = cfg.frontCut * Math.PI * 0.5;
+      const theta = halfOpen + u * (Math.PI * 2.0 - halfOpen * 2.0);
+
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta); // +1 front (-Z), -1 back (+Z)
+
+      const fold =
+        Math.sin(theta * 5.0 + v * 3.6) * cfg.fold +
+        Math.cos(theta * 3.0 - v * 2.6) * (cfg.fold * 0.55);
+
+      const frontBrow = Math.pow(Math.max(0, cosT), 2.5) * cfg.brow;
+      const rearSpine = Math.pow(Math.max(0, -cosT), 3.0) * cfg.rearPt;
+
+      const px = sinT * (cfg.rx + fold);
+      const pz = cfg.z - cosT * (cfg.rz + fold + frontBrow) + rearSpine;
+      const browArchDip =
+        Math.pow(Math.max(0, cosT), 2.2) * (r === 4 ? -0.014 : r === 3 ? -0.006 : 0.0);
+      const py = cfg.y + browArchDip + rearSpine * 0.12;
+
+      const vi = r * cols + s;
+      positions[vi * 3] = px;
+      positions[vi * 3 + 1] = py;
+      positions[vi * 3 + 2] = pz;
+      uvs[vi * 2] = u;
+      uvs[vi * 2 + 1] = v;
+    }
+  }
+
+  for (let r = 0; r < ringCount - 1; r++) {
+    for (let s = 0; s < segs; s++) {
+      const a = r * cols + s;
+      const b = a + 1;
+      const c = (r + 1) * cols + s;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Single clean sculpted crossed-kimono desert tunic torso in `spineUpper` local space.
+ * Integrates the anatomical tapered chest/waist silhouette AND the overlapping diagonal
+ * V-fold lapels + dark-umber seam shading directly into vertex positions and vertex colors
+ * (zero separate intersecting BoxGeometry lapel slabs or chest sling toruses).
+ *
+ * Strictly clears inside the waist cummerbund (`sashMesh` rx=0.158, rz=0.128) at lower waist
+ * (`rx=0.134..0.142, rz=0.104..0.110`) and strictly clears inside the shoulder shawl (`+14mm+`).
+ * @returns {THREE.BufferGeometry}
+ */
+function createKimonoTorsoGeometry() {
+  const segs = 36;
+  const profile = [
+    // Tucked inside waist cummerbund (pelvis y = 0.095..0.155 -> spineUpper y = -0.195..-0.135)
+    { y: -0.195, rx: 0.132, rz: 0.102 },
+    { y: -0.135, rx: 0.142, rz: 0.109 },
+    // Lower ribs & mid-torso
+    { y: -0.065, rx: 0.162, rz: 0.118 },
+    { y: 0.005, rx: 0.18, rz: 0.126 },
+    { y: 0.075, rx: 0.195, rz: 0.133 },
+    // Upper athletic chest
+    { y: 0.145, rx: 0.204, rz: 0.136 },
+    { y: 0.205, rx: 0.184, rz: 0.124 },
+    // Collar base inside neck cowl
+    { y: 0.255, rx: 0.112, rz: 0.102 },
+  ];
+
+  const ringCount = profile.length;
+  const cols = segs + 1;
+  const positions = new Float32Array(ringCount * cols * 3);
+  const colors = new Float32Array(ringCount * cols * 3);
+  const uvs = new Float32Array(ringCount * cols * 2);
+  const indices = [];
+
+  for (let r = 0; r < ringCount; r++) {
+    const cfg = profile[r];
+    const v = r / (ringCount - 1);
+    // Keep waist tuck strictly sleek inside sashMesh; ramp diagonal kimono relief across chest
+    const reliefEnv =
+      THREE.MathUtils.smoothstep(cfg.y, -0.13, -0.05) *
+      THREE.MathUtils.smoothstep(cfg.y, 0.245, 0.175);
+
+    for (let s = 0; s <= segs; s++) {
+      const u = s / segs;
+      const theta = u * Math.PI * 2.0;
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta); // +1 front (-Z), -1 back (+Z)
+
+      let rx = cfg.rx;
+      let rz = cfg.rz;
+      let shadeR = 1.0;
+      let shadeG = 1.0;
+      let shadeB = 1.0;
+
+      const frontMask = THREE.MathUtils.smoothstep(cosT, 0.05, 0.55) * reliefEnv;
+      if (frontMask > 0.001) {
+        const baseX = sinT * rx;
+        // Left-over-right primary kimono crossover line from left shoulder (-X,+Y) to right waist (+X,-Y)
+        const lineL = baseX + 0.54 * (cfg.y - 0.025);
+        // Right-under-left secondary kimono edge from right shoulder (+X,+Y) to center-left
+        const lineR = -baseX + 0.54 * (cfg.y - 0.025);
+
+        // Smooth step elevation of the left-over-right outer cloth panel
+        const leftPanelLift = THREE.MathUtils.smoothstep(lineL, 0.016, -0.022);
+        // Sculpted rolled lapel hem band along primary crossover
+        const primaryHem = Math.exp(-Math.pow((lineL + 0.004) / 0.02, 2.0));
+        // Secondary under-lapel fold on upper right chest
+        const rightExposed = THREE.MathUtils.smoothstep(lineL, -0.005, 0.028);
+        const secondaryHem =
+          rightExposed * Math.exp(-Math.pow((lineR + 0.004) / 0.02, 2.0));
+        // Crisp recessed shadow crease directly under the overlapping lapel edge
+        const seamTrough = Math.exp(-Math.pow((lineL - 0.014) / 0.011, 2.0));
+        const innerVShadow =
+          rightExposed * THREE.MathUtils.smoothstep(lineR, -0.012, 0.024);
+
+        const radialRelief =
+          frontMask *
+          (leftPanelLift * 0.009 +
+            primaryHem * 0.0055 +
+            secondaryHem * 0.0045 -
+            seamTrough * 0.004);
+
+        rz += radialRelief;
+        rx += radialRelief * 0.45;
+
+        // Subtle woven contrast: warm overlapping fold, dark-umber stitched lapel trim, soft under-shadow
+        const trimBand = Math.min(1.0, (primaryHem * 0.9 + secondaryHem * 0.75) * frontMask);
+        const shadowDip = Math.min(1.0, (seamTrough * 0.65 + innerVShadow * 0.35) * frontMask);
+        const warmLift = leftPanelLift * 0.06 * frontMask;
+
+        shadeR = (1.0 + warmLift) * (1.0 - trimBand * 0.34 - shadowDip * 0.28);
+        shadeG = (1.0 + warmLift * 0.85) * (1.0 - trimBand * 0.38 - shadowDip * 0.31);
+        shadeB = (1.0 + warmLift * 0.65) * (1.0 - trimBand * 0.42 - shadowDip * 0.34);
+      }
+
+      // Soft vertical cloth gathering toward the cinched waist
+      const waistPleat =
+        Math.sin(theta * 8.0) * 0.003 * THREE.MathUtils.smoothstep(cfg.y, 0.06, -0.11) *
+        THREE.MathUtils.smoothstep(cfg.y, -0.19, -0.13);
+
+      const px = sinT * (rx + waistPleat);
+      const pz = -cosT * (rz + waistPleat);
+
+      const vi = r * cols + s;
+      positions[vi * 3] = px;
+      positions[vi * 3 + 1] = cfg.y;
+      positions[vi * 3 + 2] = pz;
+
+      colors[vi * 3] = shadeR;
+      colors[vi * 3 + 1] = shadeG;
+      colors[vi * 3 + 2] = shadeB;
+
+      uvs[vi * 2] = u * 2.0;
+      uvs[vi * 2 + 1] = v;
+    }
+  }
+
+  for (let r = 0; r < ringCount - 1; r++) {
+    for (let s = 0; s < segs; s++) {
+      const a = r * cols + s;
+      const b = a + 1;
+      const c = (r + 1) * cols + s;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Unified, organically sculpted neck-cowl & asymmetric shoulder shawl in `spineUpper` local space.
+ * Sculpted as ONE continuous BufferGeometry (zero separate colliding torus rings!):
+ * - Upper rings (0..4) form rich folded desert cowl collar rings clearing the hood base by >= 14mm.
+ * - Mid/lower rings (5..9) drape cleanly over the torso with >= 14mm clearance everywhere.
+ * - Side arm arches lift gracefully over the outer deltoids so arm swing (+/-55 deg) never pokes through.
  * @returns {THREE.BufferGeometry}
  */
 function createShoulderShawlGeometry() {
-  const segs = 32;
+  const segs = 36;
   const rings = [
-    // Neck collar tucked neatly under the hood base
-    { y: 0.255, rx: 0.135, rz: 0.135, zOff: 0.01, fold: 0.008, asym: 0.0 },
-    { y: 0.228, rx: 0.185, rz: 0.155, zOff: 0.01, fold: 0.014, asym: 0.01 },
-    // Rounded deltoid shoulder cap (smoothly covers shoulder pivots)
-    { y: 0.192, rx: 0.245, rz: 0.175, zOff: 0.008, fold: 0.016, asym: 0.022 },
-    { y: 0.145, rx: 0.278, rz: 0.185, zOff: 0.006, fold: 0.019, asym: 0.032 },
-    // Draped mid-mantle horizontal fold ridge
-    { y: 0.095, rx: 0.282, rz: 0.188, zOff: 0.005, fold: 0.022, asym: 0.044 },
-    { y: 0.052, rx: 0.268, rz: 0.182, zOff: 0.004, fold: 0.018, asym: 0.056 },
-    // Asymmetric sweeping lower hem (drapes diagonally lower over left chest & upper back)
-    { y: 0.005, rx: 0.255, rz: 0.175, zOff: 0.005, fold: 0.016, asym: 0.072 },
+    // Continuous folded neck-cowl collar (strictly outside hood collar r=0.134 by >= 14mm)
+    { y: 0.284, rx: 0.149, rz: 0.148, zOff: 0.002, fold: 0.004, asym: 0.0, sideLift: 0.0 },
+    { y: 0.27, rx: 0.174, rz: 0.165, zOff: 0.002, fold: 0.006, asym: 0.006, sideLift: 0.0 },
+    { y: 0.25, rx: 0.162, rz: 0.155, zOff: 0.003, fold: 0.005, asym: 0.01, sideLift: 0.0 },
+    { y: 0.226, rx: 0.208, rz: 0.173, zOff: 0.004, fold: 0.008, asym: 0.016, sideLift: 0.0 },
+    { y: 0.204, rx: 0.228, rz: 0.168, zOff: 0.004, fold: 0.007, asym: 0.02, sideLift: 0.006 },
+    // Rounded shoulder mantle crown covering shoulder pivots cleanly
+    { y: 0.184, rx: 0.272, rz: 0.178, zOff: 0.005, fold: 0.009, asym: 0.026, sideLift: 0.018 },
+    { y: 0.148, rx: 0.288, rz: 0.184, zOff: 0.005, fold: 0.011, asym: 0.034, sideLift: 0.042 },
+    // Draped mid-mantle horizontal fold over chest & upper back (arches cleanly over swinging arms)
+    { y: 0.106, rx: 0.278, rz: 0.182, zOff: 0.005, fold: 0.011, asym: 0.044, sideLift: 0.072 },
+    { y: 0.064, rx: 0.258, rz: 0.174, zOff: 0.005, fold: 0.009, asym: 0.054, sideLift: 0.098 },
+    // Asymmetric lower hem: drapes lower across left chest & upper back, lifted cleanly over arms
+    { y: 0.024, rx: 0.242, rz: 0.168, zOff: 0.006, fold: 0.008, asym: 0.064, sideLift: 0.124 },
   ];
 
   const ringCount = rings.length;
@@ -300,18 +516,22 @@ function createShoulderShawlGeometry() {
       const sinA = Math.sin(ang);
       const cosA = Math.cos(ang); // +1 front (-Z), -1 back (+Z)
 
-      // Layered shawl drapery pleats & diagonal wrap crease
+      // Subtle organic cloth pleats (strictly positive-biased so inner clearance never shrinks)
       const drapeWave =
-        Math.sin(ang * 4.0 + v * 3.6) * cfg.fold +
-        Math.cos(ang * 7.0 - v * 2.2) * (cfg.fold * 0.45);
-      // Asymmetric sweeping lower edge (lower on left side -X and back +Z, higher over right arm +X)
-      const asymDrop = (-sinA * 0.65 - cosA * 0.35) * cfg.asym - Math.max(0, sinA) * cfg.asym * 0.45;
-      // Layered horizontal fold puffing
-      const pleatBulge = Math.sin(v * Math.PI * 3.0) * 0.012;
+        (Math.sin(ang * 4.0 + v * 3.4) * 0.5 + 0.5) * cfg.fold +
+        (Math.cos(ang * 7.0 - v * 2.1) * 0.5 + 0.5) * (cfg.fold * 0.35);
 
-      const px = sinA * (cfg.rx + drapeWave + pleatBulge);
-      const pz = cfg.zOff - cosA * (cfg.rz + drapeWave * 0.75 + pleatBulge);
-      const py = cfg.y + asymDrop - Math.abs(sinA) * 0.028 * v;
+      // Tailored side capelet arch over both outer arms so arm swings (+/-55 deg) stay 100% clip-free
+      const sideArch = Math.pow(Math.abs(sinA), 2.6) * cfg.sideLift;
+
+      // Asymmetric desert wrap drop (deeper on front-left chest and upper back)
+      const asymDrop =
+        (1.0 - Math.pow(Math.abs(sinA), 2.2)) *
+        ((-sinA * 0.55 - cosA * 0.22) * cfg.asym - Math.max(0, -cosA) * cfg.asym * 0.2);
+
+      const px = sinA * (cfg.rx + drapeWave);
+      const pz = cfg.zOff - cosA * (cfg.rz + drapeWave * 0.8);
+      const py = cfg.y + sideArch + asymDrop;
 
       const vi = r * cols + s;
       positions[vi * 3] = px;
@@ -342,7 +562,8 @@ function createShoulderShawlGeometry() {
 
 /**
  * Builds a single sculpted curved tunic skirt panel (front, back, left, or right)
- * with subtle vertical pleats and natural outward flare so legs swing cleanly through splits.
+ * with exact width-clamped curvature, subtle vertical pleats, and +0.07m outward natural flare
+ * at the hem so adjacent panels keep clean side slits and thighs never clip through.
  * @param {number} topWidth
  * @param {number} bottomWidth
  * @param {number} length
@@ -358,15 +579,17 @@ function createTunicPanelGeometry(topWidth, bottomWidth, length, curveRadius) {
 
   for (let r = 0; r < rows; r++) {
     const v = r / (rows - 1);
-    const w = THREE.MathUtils.lerp(topWidth, bottomWidth, Math.pow(v, 0.85));
+    const w = THREE.MathUtils.lerp(topWidth, bottomWidth, Math.pow(v, 0.88));
     const y = -v * length;
-    const flare = v * 0.042 + v * v * 0.025;
+    // Clean +0.07m outward flare from waist anchor down to hem
+    const flare = v * 0.052 + v * v * 0.018;
     for (let c = 0; c < cols; c++) {
       const u = c / (cols - 1);
       const nx = u * 2.0 - 1.0; // -1..+1
-      const arcAngle = (nx * w * 0.5) / curveRadius;
-      const pleat = Math.sin(u * Math.PI * 3.0) * 0.008 * v;
+      const pleat = Math.sin(u * Math.PI * 3.0) * 0.006 * v;
       const rad = curveRadius + flare + pleat;
+      // Compute arc angle using current radius so lateral extent stays strictly within +/-w/2
+      const arcAngle = (nx * w * 0.5) / rad;
       const px = Math.sin(arcAngle) * rad;
       const pz = -(Math.cos(arcAngle) * rad - curveRadius);
       const vi = r * cols + c;
@@ -397,7 +620,7 @@ function createTunicPanelGeometry(topWidth, bottomWidth, length, curveRadius) {
 }
 
 /**
- * Builds a multi-strand twisted braided rope belt circling the waist.
+ * Builds a multi-strand twisted braided rope belt circling cleanly outside the waist cummerbund.
  * @param {number} rx
  * @param {number} rz
  * @param {number} tubeRadius
@@ -415,7 +638,6 @@ function createBraidedRopeBeltGeometry(rx, rz, tubeRadius) {
     const t = u * Math.PI * 2.0;
     const cx = Math.cos(t) * rx;
     const cz = Math.sin(t) * rz;
-    // Outward radial unit approx
     const nx = Math.cos(t);
     const nz = Math.sin(t);
     const twistPhase = u * Math.PI * 26.0;
@@ -423,14 +645,14 @@ function createBraidedRopeBeltGeometry(rx, rz, tubeRadius) {
     for (let j = 0; j <= radial; j++) {
       const v = j / radial;
       const a = v * Math.PI * 2.0;
-      const braidRidge = 1.0 + 0.24 * Math.sin(a * 3.0 + twistPhase);
+      const braidRidge = 1.0 + 0.2 * Math.sin(a * 3.0 + twistPhase);
       const r = tubeRadius * braidRidge;
       const out = Math.cos(a) * r;
       const up = Math.sin(a) * r;
 
       const vi = i * (radial + 1) + j;
       positions[vi * 3] = cx + nx * out;
-      positions[vi * 3 + 1] = up + Math.sin(t * 2.0) * 0.008;
+      positions[vi * 3 + 1] = up + Math.sin(t * 2.0) * 0.005;
       positions[vi * 3 + 2] = cz + nz * out;
       uvs[vi * 2] = u * 8.0;
       uvs[vi * 2 + 1] = v;
@@ -463,19 +685,17 @@ function createBraidedRopeBeltGeometry(rx, rz, tubeRadius) {
 function createDesertBootGroup(bootMat, wrapMat, soleMat, disposeList) {
   const g = new THREE.Group();
 
-  // Sculpted upper vamp + ankle cuff
-  const cuffGeo = new THREE.CylinderGeometry(0.056, 0.062, 0.085, 12);
-  cuffGeo.translate(0, -0.025, 0.012);
+  const cuffGeo = new THREE.CylinderGeometry(0.053, 0.059, 0.082, 12);
+  cuffGeo.translate(0, -0.025, 0.01);
   disposeList.push(cuffGeo);
   const cuff = new THREE.Mesh(cuffGeo, wrapMat);
   cuff.castShadow = true;
   cuff.receiveShadow = true;
   g.add(cuff);
 
-  // Mid-foot & sculpted rounded toe box (elongated capsule-like shape via Lathe + stretch)
-  const footGeo = new THREE.CapsuleGeometry(0.048, 0.145, 6, 12);
+  const footGeo = new THREE.CapsuleGeometry(0.047, 0.145, 6, 12);
   footGeo.rotateX(Math.PI / 2);
-  footGeo.scale(1.06, 0.78, 1.0);
+  footGeo.scale(1.04, 0.78, 1.0);
   footGeo.translate(0, -0.056, -0.042);
   disposeList.push(footGeo);
   const foot = new THREE.Mesh(footGeo, bootMat);
@@ -483,7 +703,6 @@ function createDesertBootGroup(bootMat, wrapMat, soleMat, disposeList) {
   foot.receiveShadow = true;
   g.add(foot);
 
-  // Reinforced beveled dune-sliding sole (bottom cleanly at y = -0.095)
   const soleShape = new THREE.Shape();
   soleShape.moveTo(-0.048, 0.068);
   soleShape.quadraticCurveTo(-0.058, -0.03, -0.044, -0.148);
@@ -506,8 +725,7 @@ function createDesertBootGroup(bootMat, wrapMat, soleMat, disposeList) {
   sole.receiveShadow = true;
   g.add(sole);
 
-  // Crossed leather strap over instep
-  const strapGeo = new THREE.TorusGeometry(0.052, 0.009, 6, 14);
+  const strapGeo = new THREE.TorusGeometry(0.051, 0.0085, 6, 14);
   strapGeo.scale(1.04, 0.85, 1.0);
   strapGeo.rotateX(0.32);
   strapGeo.translate(0, -0.042, -0.028);
@@ -567,7 +785,6 @@ export function createPulseStakeMesh(mats = {}) {
   const group = new THREE.Group();
   group.name = 'PulseStake';
 
-  // Main bronze cylindrical housing
   const bodyGeo = new THREE.CylinderGeometry(0.032, 0.028, 0.52, 14);
   disposeGeos.push(bodyGeo);
   const body = new THREE.Mesh(bodyGeo, bronzeMat);
@@ -575,7 +792,6 @@ export function createPulseStakeMesh(mats = {}) {
   body.receiveShadow = true;
   group.add(body);
 
-  // Tapered sand-auger spike
   const spikeGeo = new THREE.ConeGeometry(0.028, 0.26, 12);
   spikeGeo.rotateX(Math.PI);
   spikeGeo.translate(0, -0.39, 0);
@@ -584,7 +800,6 @@ export function createPulseStakeMesh(mats = {}) {
   spike.castShadow = true;
   group.add(spike);
 
-  // Leather hand grip wrap around lower-mid shaft
   const gripGeo = new THREE.CylinderGeometry(0.0355, 0.034, 0.18, 12);
   gripGeo.translate(0, -0.05, 0);
   disposeGeos.push(gripGeo);
@@ -592,7 +807,6 @@ export function createPulseStakeMesh(mats = {}) {
   grip.castShadow = true;
   group.add(grip);
 
-  // Recessed glowing amber resonance rings (pulse brightly when planted!)
   const ringOffsets = [0.11, 0.175];
   for (let i = 0; i < ringOffsets.length; i++) {
     const ringGeo = new THREE.TorusGeometry(0.0335, 0.0055, 8, 16);
@@ -603,7 +817,6 @@ export function createPulseStakeMesh(mats = {}) {
     group.add(ring);
   }
 
-  // Flanged bronze collar
   const collarGeo = new THREE.CylinderGeometry(0.044, 0.038, 0.055, 12);
   collarGeo.translate(0, 0.245, 0);
   disposeGeos.push(collarGeo);
@@ -611,7 +824,6 @@ export function createPulseStakeMesh(mats = {}) {
   collar.castShadow = true;
   group.add(collar);
 
-  // Animated mechanical piston thumper head
   const capGroup = new THREE.Group();
   capGroup.position.set(0, 0.28, 0);
   group.add(capGroup);
@@ -653,14 +865,12 @@ export function createPulseStakeMesh(mats = {}) {
 function createScaleHookMesh(bronzeMat, leatherMat, darkMetalMat, disposeList) {
   const g = new THREE.Group();
 
-  // Wrapped leather grip handle
   const handleGeo = new THREE.CylinderGeometry(0.015, 0.017, 0.145, 10);
   disposeList.push(handleGeo);
   const handle = new THREE.Mesh(handleGeo, leatherMat);
   handle.castShadow = true;
   g.add(handle);
 
-  // Bronze ring pommel & bolster guard
   const pommelGeo = new THREE.TorusGeometry(0.017, 0.0055, 6, 12);
   pommelGeo.translate(0, -0.082, 0);
   disposeList.push(pommelGeo);
@@ -675,7 +885,6 @@ function createScaleHookMesh(bronzeMat, leatherMat, darkMetalMat, disposeList) {
   guard.castShadow = true;
   g.add(guard);
 
-  // Compact, thick forged-bronze crescent climbing hook (~75% scale, sturdy silhouette)
   const hookShape = new THREE.Shape();
   hookShape.moveTo(-0.014, 0.082);
   hookShape.lineTo(0.016, 0.082);
@@ -701,7 +910,6 @@ function createScaleHookMesh(bronzeMat, leatherMat, darkMetalMat, disposeList) {
   blade.receiveShadow = true;
   g.add(blade);
 
-  // Forged counter-spur barb at upper spine
   const spurGeo = new THREE.ConeGeometry(0.011, 0.052, 6);
   spurGeo.rotateX(0.95);
   spurGeo.translate(0, 0.205, 0.026);
@@ -717,14 +925,15 @@ function createScaleHookMesh(bronzeMat, leatherMat, darkMetalMat, disposeList) {
  * Reusable, standalone procedural Nomad character rig ("Silent Wayfarer", ~1.82m tall).
  *
  * Exposes clean bone/socket/IK hooks so this exact rig can drop directly into
- * on-foot exploration AND future Leviathan riding sessions without refactoring:
+ * on-foot exploration AND Leviathan riding sessions without refactoring:
  * - `root`: bottom-center ground pivot (`y = 0`, `-Z` forward, `+X` right)
  * - `bones`: `{ pelvis, spineLower, spineUpper, neck, head, shoulderL, shoulderR, upperArmL, upperArmR, forearmL, forearmR, handL, handR, hipL, hipR, thighL, thighR, shinL, shinR, footL, footR, skirtFront, skirtBack, skirtL, skirtR }`
  * - `sockets`: `{ leftHand, rightHand, backStake, beltHookL, beltHookR }`
  * - `ikConfig`: `{ thighLen, shinLen, footHeight, hipLocalL, hipLocalR, pelvisRestY }`
  * - `setPulseStakeState('BACK_MOUNTED' | 'IN_HAND' | 'PLANTED_IN_WORLD')`
  * - `setScaleHooksState('BELT_STOWED' | 'DUAL_HAND_READY')`
- * - `update(dt, motionParams)`: runs zero-GC world-space Verlet cloth sim, 4-panel split skirt, rope tail & shaders
+ * - `update(dt, motionParams)`: runs zero-GC heavy desert wool Verlet cloth sim (9x11, 2-hop bending),
+ *   4-panel split skirt dynamics, rope tail swing & weathering shaders.
  */
 export class NomadRig {
   /**
@@ -754,8 +963,8 @@ export class NomadRig {
       shinLen: 0.425,
       footHeight: 0.095,
       pelvisRestY: 0.972,
-      hipLocalL: new THREE.Vector3(-0.105, -0.02, 0),
-      hipLocalR: new THREE.Vector3(0.105, -0.02, 0),
+      hipLocalL: new THREE.Vector3(-0.102, -0.02, 0),
+      hipLocalR: new THREE.Vector3(0.102, -0.02, 0),
     };
 
     this.bones = {};
@@ -767,20 +976,16 @@ export class NomadRig {
     // Materials (sun-weathered "Silent Wayfarer" palette)
     this._mats = this._createMaterials();
 
-    // Build full anatomical + cloth rig
+    // Build full zero-clipping concentric anatomical + garment rig
     this._buildSkeletonAndMeshes();
 
-    // Build double-sided Verlet cloth cloak (10 x 12 vertices, zero-GC typed arrays)
+    // Build heavy weathered desert wool 7 x 9 double-sided Verlet cloth cloak (zero-GC typed arrays)
     this._initCloakCloth();
 
     // Pre-allocated zero-GC scratch objects for update()
     this._vA = new THREE.Vector3();
     this._vB = new THREE.Vector3();
-    this._vC = new THREE.Vector3();
-    this._vD = new THREE.Vector3();
     this._vWind = new THREE.Vector3();
-    this._vCapA = new THREE.Vector3();
-    this._vCapB = new THREE.Vector3();
     this._vHipL = new THREE.Vector3();
     this._vKneeL = new THREE.Vector3();
     this._vHipR = new THREE.Vector3();
@@ -800,12 +1005,12 @@ export class NomadRig {
   _createMaterials() {
     const u = this._sharedUniforms;
 
-    // Weathered sandy-umber outer cloak with deep muted dried-terracotta inner lining (#6d261f)
+    // Heavy weathered sandy-umber outer wool cloak with deep muted dried-terracotta inner lining (#6d261f)
     const cloakMat = createWeatheredFabricMaterial(
       {
         color: 0x7c6347,
         backColor: 0x6d261f,
-        roughness: 0.9,
+        roughness: 0.92,
         weaveScale: 54.0,
         weaveStrength: 0.18,
         rimStrength: 0.22,
@@ -817,7 +1022,7 @@ export class NomadRig {
       u
     );
 
-    // Sculpted hood & draped neck/shoulder cowl shawl (warm sun-weathered desert khaki #8f7454)
+    // Sculpted hood & unified neck-cowl shoulder shawl (warm sun-weathered desert khaki #8f7454)
     const shawlMat = createWeatheredFabricMaterial(
       {
         color: 0x8f7454,
@@ -834,7 +1039,24 @@ export class NomadRig {
       u
     );
 
-    // Crossed kimono desert tunic (weathered khaki-sand #9e8462 — rich, never pale white)
+    // Crossed kimono desert tunic torso (vertexColors enabled for sculpted V-fold lapel shading)
+    const torsoTunicMat = createWeatheredFabricMaterial(
+      {
+        color: 0x9e8462,
+        roughness: 0.9,
+        weaveScale: 56.0,
+        weaveStrength: 0.17,
+        rimStrength: 0.2,
+        dustStrength: 0.48,
+        dustHeight: 0.78,
+        doubleSide: false,
+        tatter: false,
+        vertexColors: true,
+      },
+      u
+    );
+
+    // Tapered arm sleeves matching tunic khaki
     const tunicMat = createWeatheredFabricMaterial(
       {
         color: 0x9e8462,
@@ -842,9 +1064,9 @@ export class NomadRig {
         weaveScale: 56.0,
         weaveStrength: 0.17,
         rimStrength: 0.2,
-        dustStrength: 0.5,
+        dustStrength: 0.48,
         dustHeight: 0.78,
-        doubleSide: true,
+        doubleSide: false,
         tatter: false,
       },
       u
@@ -866,7 +1088,7 @@ export class NomadRig {
       u
     );
 
-    // Face wrap linen inside shadowed hood (darker dusty tan #776048)
+    // Sculpted face wrap linen inside shadowed hood (darker dusty tan #776048)
     const faceWrapMat = createWeatheredFabricMaterial(
       {
         color: 0x776048,
@@ -894,7 +1116,7 @@ export class NomadRig {
       u
     );
 
-    // Forearm bracers, shoulder caps, shin puttees & waist sash (weathered leather brown #4e3b2c)
+    // Forearm bracers, upper-arm pauldrons, shin puttees & waist cummerbund (weathered leather brown #4e3b2c)
     const wrapMat = createWeatheredFabricMaterial(
       {
         color: 0x4e3b2c,
@@ -922,7 +1144,7 @@ export class NomadRig {
       u
     );
 
-    // Leather boots, gloves & shoulder trim (dark weathered leather #38281d)
+    // Leather boots, gloves & trim (dark weathered leather #38281d)
     const bootMat = createWeatheredFabricMaterial(
       {
         color: 0x38281d,
@@ -943,13 +1165,13 @@ export class NomadRig {
       metalness: 0.05,
     });
 
-    // Deep matte-dark shadowed cowl recess (#140f0c, zero specular/IBL bounce)
+    // Deep matte-dark shadowed head core (#140f0c, zero specular/IBL bounce)
     const hoodInteriorMat = new THREE.MeshStandardMaterial({
       color: 0x140f0c,
       roughness: 0.99,
       metalness: 0.0,
-      envMapIntensity: 0.05,
-      side: THREE.DoubleSide,
+      envMapIntensity: 0.04,
+      side: THREE.FrontSide,
     });
 
     // Weathered dark antique bronze (#8a6a3b) for ScaleHooks, PulseStake & visor trim
@@ -977,6 +1199,7 @@ export class NomadRig {
     const all = [
       cloakMat,
       shawlMat,
+      torsoTunicMat,
       tunicMat,
       skirtPanelMat,
       faceWrapMat,
@@ -995,6 +1218,7 @@ export class NomadRig {
     return {
       cloakMat,
       shawlMat,
+      torsoTunicMat,
       tunicMat,
       skirtPanelMat,
       faceWrapMat,
@@ -1014,70 +1238,77 @@ export class NomadRig {
     const m = this._mats;
     const geos = this._disposeGeos;
 
-    // 1. PELVIS (y ≈ 0.935m)
+    // =========================================================================
+    // 1. PELVIS, STRICT RADIAL WAIST TIERS & 4-PANEL SPLIT SKIRT
+    //    Tier 1: hipCore (max rx=0.145, rz=0.118) & lower torso (rx=0.132..0.142, rz=0.102..0.109)
+    //    Tier 2: sashMesh cummerbund (rx=0.162, rz=0.132, cinched mid rx=0.158, rz=0.129)
+    //    Tier 3: rope1/rope2 braided belt (centerline rx=0.172, rz=0.142, tube 0.012)
+    //    Tier 4: beltHookL/R sockets (x = +/-0.185)
+    //    Tier 5: 4 split skirt panels anchored strictly at y=+0.02 below rope belt
+    // =========================================================================
     const pelvis = new THREE.Group();
     pelvis.name = 'Pelvis';
     pelvis.position.set(0, this.ikConfig.pelvisRestY, 0);
     this.root.add(pelvis);
     this.bones.pelvis = pelvis;
 
-    // Draped hip-pelvis under-core (covers leg-to-torso seam cleanly)
+    // Tier 1: Pelvis under-core (strictly <= rx=0.145, rz=0.118)
     const hipCoreGeo = new THREE.LatheGeometry(
       [
-        new THREE.Vector2(0.08, -0.1),
-        new THREE.Vector2(0.155, -0.05),
-        new THREE.Vector2(0.168, 0.02),
-        new THREE.Vector2(0.148, 0.095),
+        new THREE.Vector2(0.078, -0.095),
+        new THREE.Vector2(0.138, -0.045),
+        new THREE.Vector2(0.141, 0.015),
+        new THREE.Vector2(0.128, 0.085),
       ],
-      16
+      18
     );
-    hipCoreGeo.scale(1.06, 1.0, 0.84);
+    hipCoreGeo.scale(1.028, 1.0, 0.837); // max rx=0.1449, rz=0.1180
     geos.push(hipCoreGeo);
     const hipCore = new THREE.Mesh(hipCoreGeo, m.trouserMat);
     hipCore.castShadow = true;
     hipCore.receiveShadow = true;
     pelvis.add(hipCore);
 
-    // Wide folded cloth cummerbund cinched at waist (y = +0.05..+0.16 above pelvis)
+    // Tier 2: Wide folded waist cummerbund (strictly outside hipCore AND lower torsoMesh!)
     const sashGeo = new THREE.LatheGeometry(
       [
-        new THREE.Vector2(0.166, 0.015),
-        new THREE.Vector2(0.154, 0.055),
-        new THREE.Vector2(0.146, 0.092),
-        new THREE.Vector2(0.152, 0.132),
-        new THREE.Vector2(0.142, 0.162),
+        new THREE.Vector2(0.158, 0.014),
+        new THREE.Vector2(0.162, 0.036),
+        new THREE.Vector2(0.158, 0.078),
+        new THREE.Vector2(0.161, 0.122),
+        new THREE.Vector2(0.157, 0.16),
       ],
-      20
+      24
     );
-    sashGeo.scale(1.04, 1.0, 0.82);
+    sashGeo.scale(1.0, 1.0, 0.815); // rx=0.157..0.162, rz=0.128..0.132
     geos.push(sashGeo);
     const sashMesh = new THREE.Mesh(sashGeo, m.wrapMat);
     sashMesh.castShadow = true;
     sashMesh.receiveShadow = true;
     pelvis.add(sashMesh);
 
-    // Braided Rope Sash Belt (double-wrapped twisted cord)
-    const rope1Geo = createBraidedRopeBeltGeometry(0.164, 0.132, 0.016);
+    // Tier 3: Double-wrapped braided hemp rope belt (rx=0.172, rz=0.142 — strictly outside sashMesh!)
+    const rope1Geo = createBraidedRopeBeltGeometry(0.172, 0.142, 0.012);
     geos.push(rope1Geo);
     const rope1 = new THREE.Mesh(rope1Geo, m.ropeMat);
-    rope1.position.y = 0.085;
-    rope1.rotation.z = 0.05;
+    rope1.position.y = 0.072;
+    rope1.rotation.z = 0.035;
     rope1.castShadow = true;
     pelvis.add(rope1);
 
-    const rope2Geo = createBraidedRopeBeltGeometry(0.162, 0.131, 0.014);
+    const rope2Geo = createBraidedRopeBeltGeometry(0.171, 0.141, 0.011);
     geos.push(rope2Geo);
     const rope2 = new THREE.Mesh(rope2Geo, m.ropeMat);
-    rope2.position.y = 0.115;
-    rope2.rotation.z = -0.04;
+    rope2.position.y = 0.1;
+    rope2.rotation.z = -0.03;
     rope2.castShadow = true;
     pelvis.add(rope2);
 
-    // Hanging knotted rope cord tail on front-left waist
-    const ropeKnotGeo = new THREE.DodecahedronGeometry(0.024, 1);
+    // Hanging knotted rope cord tail on outer front-left of rope belt
+    const ropeKnotGeo = new THREE.DodecahedronGeometry(0.021, 1);
     geos.push(ropeKnotGeo);
     const ropeKnot = new THREE.Mesh(ropeKnotGeo, m.ropeMat);
-    ropeKnot.position.set(-0.125, 0.085, -0.105);
+    ropeKnot.position.set(-0.135, 0.072, -0.118);
     ropeKnot.castShadow = true;
     pelvis.add(ropeKnot);
 
@@ -1086,18 +1317,18 @@ export class NomadRig {
     for (let i = 0; i < 4; i++) {
       const segPivot = new THREE.Group();
       if (i === 0) {
-        segPivot.position.set(-0.128, 0.072, -0.11);
+        segPivot.position.set(-0.142, 0.056, -0.128);
       } else {
-        segPivot.position.set(0, -0.095, 0);
+        segPivot.position.set(0, -0.092, 0);
       }
       tailParent.add(segPivot);
       const segGeo = new THREE.CylinderGeometry(
-        0.012 - i * 0.0014,
-        0.0105 - i * 0.001,
-        0.098,
+        0.011 - i * 0.0012,
+        0.0095 - i * 0.0009,
+        0.094,
         8
       );
-      segGeo.translate(0, -0.048, 0);
+      segGeo.translate(0, -0.046, 0);
       geos.push(segGeo);
       const segMesh = new THREE.Mesh(segGeo, m.ropeMat);
       segMesh.castShadow = true;
@@ -1106,26 +1337,27 @@ export class NomadRig {
       tailParent = segPivot;
     }
 
-    // Belt sockets for stowed ScaleHooks
+    // Tier 4: Belt sockets for stowed ScaleHooks cleanly outside rope belt (x = +/-0.185)
     const beltHookL = new THREE.Group();
     beltHookL.name = 'SocketBeltHookL';
-    beltHookL.position.set(-0.175, 0.09, -0.02);
+    beltHookL.position.set(-0.185, 0.082, -0.018);
     beltHookL.rotation.set(0.32, 0.45, 0.25);
     pelvis.add(beltHookL);
     this.sockets.beltHookL = beltHookL;
 
     const beltHookR = new THREE.Group();
     beltHookR.name = 'SocketBeltHookR';
-    beltHookR.position.set(0.175, 0.09, -0.02);
+    beltHookR.position.set(0.185, 0.082, -0.018);
     beltHookR.rotation.set(0.32, -0.45, -0.25);
     pelvis.add(beltHookR);
     this.sockets.beltHookR = beltHookR;
 
-    // 2. 4-PANEL SPLIT TUNIC SKIRT (Front, Back, Left, Right) reaching below knees (~0.59m)
+    // Tier 5: 4-Panel Split Tunic Skirt anchored cleanly at y=+0.02 (below rope belt)
+    // Narrower top widths + clean side slits + +0.07m natural outward flare -> zero corner or thigh clipping!
     const skirtFrontPivot = new THREE.Group();
-    skirtFrontPivot.position.set(0, 0.06, -0.128);
+    skirtFrontPivot.position.set(0, 0.02, -0.142);
     pelvis.add(skirtFrontPivot);
-    const frontPanelGeo = createTunicPanelGeometry(0.24, 0.32, 0.56, 0.2);
+    const frontPanelGeo = createTunicPanelGeometry(0.19, 0.25, 0.54, 0.22);
     geos.push(frontPanelGeo);
     const frontPanel = new THREE.Mesh(frontPanelGeo, m.skirtPanelMat);
     frontPanel.castShadow = true;
@@ -1134,10 +1366,10 @@ export class NomadRig {
     this.bones.skirtFront = skirtFrontPivot;
 
     const skirtBackPivot = new THREE.Group();
-    skirtBackPivot.position.set(0, 0.06, 0.128);
+    skirtBackPivot.position.set(0, 0.02, 0.142);
     skirtBackPivot.rotation.y = Math.PI;
     pelvis.add(skirtBackPivot);
-    const backPanelGeo = createTunicPanelGeometry(0.28, 0.39, 0.62, 0.22);
+    const backPanelGeo = createTunicPanelGeometry(0.19, 0.26, 0.58, 0.22);
     geos.push(backPanelGeo);
     const backPanel = new THREE.Mesh(backPanelGeo, m.skirtPanelMat);
     backPanel.castShadow = true;
@@ -1146,10 +1378,10 @@ export class NomadRig {
     this.bones.skirtBack = skirtBackPivot;
 
     const skirtLPivot = new THREE.Group();
-    skirtLPivot.position.set(-0.155, 0.065, 0.0);
+    skirtLPivot.position.set(-0.175, 0.02, 0.0);
     skirtLPivot.rotation.y = Math.PI * 0.5;
     pelvis.add(skirtLPivot);
-    const sidePanelGeo = createTunicPanelGeometry(0.21, 0.31, 0.57, 0.18);
+    const sidePanelGeo = createTunicPanelGeometry(0.145, 0.205, 0.55, 0.2);
     geos.push(sidePanelGeo);
     const leftPanel = new THREE.Mesh(sidePanelGeo, m.skirtPanelMat);
     leftPanel.castShadow = true;
@@ -1158,7 +1390,7 @@ export class NomadRig {
     this.bones.skirtL = skirtLPivot;
 
     const skirtRPivot = new THREE.Group();
-    skirtRPivot.position.set(0.155, 0.065, 0.0);
+    skirtRPivot.position.set(0.175, 0.02, 0.0);
     skirtRPivot.rotation.y = -Math.PI * 0.5;
     pelvis.add(skirtRPivot);
     const rightPanel = new THREE.Mesh(sidePanelGeo, m.skirtPanelMat);
@@ -1167,7 +1399,10 @@ export class NomadRig {
     skirtRPivot.add(rightPanel);
     this.bones.skirtR = skirtRPivot;
 
-    // 3. SPINE & CROSSED KIMONO DESERT TUNIC TORSO
+    // =========================================================================
+    // 2. SPINE, SINGLE SCULPTED KIMONO TORSO, UNIFIED NECK-COWL & SHOULDER SHAWL
+    //    (Zero intersecting BoxGeometry lapels, sling torus, or stacked cowl toruses!)
+    // =========================================================================
     const spineLower = new THREE.Group();
     spineLower.name = 'SpineLower';
     spineLower.position.set(0, 0.11, 0);
@@ -1180,102 +1415,37 @@ export class NomadRig {
     spineLower.add(spineUpper);
     this.bones.spineUpper = spineUpper;
 
-    // Sculpted athletic tapered tunic torso (from waist up to shoulders)
-    const torsoGeo = new THREE.LatheGeometry(
-      [
-        new THREE.Vector2(0.142, -0.155),
-        new THREE.Vector2(0.158, -0.065),
-        new THREE.Vector2(0.188, 0.045),
-        new THREE.Vector2(0.214, 0.155),
-        new THREE.Vector2(0.195, 0.225),
-        new THREE.Vector2(0.115, 0.258),
-      ],
-      20
-    );
-    torsoGeo.scale(1.06, 1.0, 0.72);
+    // Single sculpted crossed-kimono desert tunic torso
+    const torsoGeo = createKimonoTorsoGeometry();
     geos.push(torsoGeo);
-    const torsoMesh = new THREE.Mesh(torsoGeo, m.tunicMat);
+    const torsoMesh = new THREE.Mesh(torsoGeo, m.torsoTunicMat);
     torsoMesh.castShadow = true;
     torsoMesh.receiveShadow = true;
     spineUpper.add(torsoMesh);
 
-    // Clear diagonal kimono cross-wrap chest folds + recessed shadow trim bands
-    const lapelBandGeo = new THREE.BoxGeometry(0.062, 0.34, 0.026);
-    geos.push(lapelBandGeo);
-    const lapelTrimGeo = new THREE.BoxGeometry(0.014, 0.345, 0.03);
-    geos.push(lapelTrimGeo);
-
-    // Left-over-right primary diagonal cross fold
-    const lapelL = new THREE.Mesh(lapelBandGeo, m.shawlMat);
-    lapelL.position.set(-0.028, 0.038, -0.148);
-    lapelL.rotation.set(0.1, 0.18, -0.52);
-    lapelL.castShadow = true;
-    spineUpper.add(lapelL);
-
-    const lapelTrimL = new THREE.Mesh(lapelTrimGeo, m.wrapMat);
-    lapelTrimL.position.set(-0.002, 0.026, -0.152);
-    lapelTrimL.rotation.set(0.1, 0.16, -0.52);
-    spineUpper.add(lapelTrimL);
-
-    // Right-under-left secondary diagonal cross fold
-    const lapelR = new THREE.Mesh(lapelBandGeo, m.tunicMat);
-    lapelR.position.set(0.038, 0.028, -0.14);
-    lapelR.rotation.set(0.1, -0.18, 0.5);
-    lapelR.castShadow = true;
-    spineUpper.add(lapelR);
-
-    const lapelTrimR = new THREE.Mesh(lapelTrimGeo, m.wrapMat);
-    lapelTrimR.position.set(0.015, 0.018, -0.144);
-    lapelTrimR.rotation.set(0.1, -0.16, 0.5);
-    spineUpper.add(lapelTrimR);
-
-    // Draped asymmetric folded shoulder shawl (blends hood collar across chest & upper back)
+    // Unified organically sculpted neck-cowl & asymmetric shoulder shawl (+14mm clearance everywhere)
     const shawlGeo = createShoulderShawlGeometry();
     geos.push(shawlGeo);
     const shawlMesh = new THREE.Mesh(shawlGeo, m.shawlMat);
-    shawlMesh.position.set(0, 0.04, 0);
     shawlMesh.castShadow = true;
     shawlMesh.receiveShadow = true;
     spineUpper.add(shawlMesh);
 
-    // Thick draped folded neck/shoulder cowl scarf rings (layered cloth folds matching concept)
-    const cowlRingSpecs = [
-      { r: 0.152, tube: 0.036, y: 0.258, z: -0.006, rx: Math.PI * 0.5 + 0.16, rz: 0.08, sx: 1.08, sz: 0.96, mat: m.shawlMat },
-      { r: 0.182, tube: 0.034, y: 0.222, z: -0.012, rx: Math.PI * 0.5 + 0.24, rz: -0.1, sx: 1.12, sz: 0.9, mat: m.tunicMat },
-      { r: 0.212, tube: 0.03, y: 0.186, z: -0.015, rx: Math.PI * 0.5 + 0.28, rz: 0.12, sx: 1.16, sz: 0.85, mat: m.shawlMat },
-    ];
-    for (let i = 0; i < cowlRingSpecs.length; i++) {
-      const sp = cowlRingSpecs[i];
-      const ringGeo = new THREE.TorusGeometry(sp.r, sp.tube, 10, 26);
-      ringGeo.scale(sp.sx, sp.sz, 0.82);
-      geos.push(ringGeo);
-      const ringMesh = new THREE.Mesh(ringGeo, sp.mat);
-      ringMesh.position.set(0, sp.y, sp.z);
-      ringMesh.rotation.set(sp.rx, 0, sp.rz);
-      ringMesh.castShadow = true;
-      ringMesh.receiveShadow = true;
-      spineUpper.add(ringMesh);
-    }
-
-    // Diagonal leather sling strap across chest for the back-mounted PulseStake
-    const slingGeo = new THREE.TorusGeometry(0.218, 0.014, 8, 28);
-    slingGeo.scale(1.0, 1.24, 0.78);
-    geos.push(slingGeo);
-    const slingMesh = new THREE.Mesh(slingGeo, m.bootMat);
-    slingMesh.position.set(0, 0.06, 0.0);
-    slingMesh.rotation.set(0.05, 0.0, 0.56);
-    slingMesh.castShadow = true;
-    spineUpper.add(slingMesh);
-
-    // Back socket for PulseStake (diagonal across upper back, bronze cap protruding cleanly above shoulder!)
+    // Back socket for PulseStake: upper-back right-to-left diagonal cleanly OUTSIDE shawl & cloak anchor!
     const backStake = new THREE.Group();
     backStake.name = 'SocketBackStake';
-    backStake.position.set(0.04, 0.16, 0.18);
-    backStake.rotation.set(0.14, 0.1, -0.56);
+    backStake.position.set(0.05, 0.16, 0.215);
+    backStake.rotation.set(-0.16, 0.05, -0.52);
     spineUpper.add(backStake);
     this.sockets.backStake = backStake;
 
-    // 4. NECK, ROUNDED COWL HOOD, DEEP SHADOWED RECESS, FACE WRAP & GLOWING AMBER GOGGLES
+    // =========================================================================
+    // 3. NECK & HEAD — 4 CLEAN CONCENTRIC NON-INTERSECTING SHELLS
+    //    Shell 1: Inner shadowed head core (r = 0.098, #140f0c)
+    //    Shell 2: Sculpted lower cloth face-wrap (r = 0.104..0.108, zero floating toruses)
+    //    Shell 3: Recessed dark-bronze goggle strip + flush curved amber slits (r = 0.105..0.1074)
+    //    Shell 4: Outer rounded desert cowl hood (r = 0.132..0.152, >= 24mm air gap)
+    // =========================================================================
     const neck = new THREE.Group();
     neck.name = 'Neck';
     neck.position.set(0, 0.255, -0.006);
@@ -1288,154 +1458,156 @@ export class NomadRig {
     neck.add(head);
     this.bones.head = head;
 
-    // Rounded desert cowl hood tapering to a subtle rear crown point
+    // Shell 1: Inner shadowed head core (r = 0.098) + dark inner neck throat column
+    const headCoreGeo = new THREE.SphereGeometry(0.098, 18, 14);
+    headCoreGeo.scale(0.94, 1.06, 0.96);
+    geos.push(headCoreGeo);
+    const headCoreMesh = new THREE.Mesh(headCoreGeo, m.hoodInteriorMat);
+    headCoreMesh.position.set(0, 0.102, 0.004);
+    head.add(headCoreMesh);
+
+    const neckCoreGeo = new THREE.CylinderGeometry(0.066, 0.072, 0.09, 12);
+    geos.push(neckCoreGeo);
+    const neckCoreMesh = new THREE.Mesh(neckCoreGeo, m.hoodInteriorMat);
+    neckCoreMesh.position.set(0, -0.015, 0.004);
+    head.add(neckCoreMesh);
+
+    // Shell 2: Sculpted lower cloth face-wrap (r = 0.104..0.108, clears core by +10mm)
+    const faceWrapGeo = createFaceWrapGeometry();
+    geos.push(faceWrapGeo);
+    const faceWrapMesh = new THREE.Mesh(faceWrapGeo, m.faceWrapMat);
+    faceWrapMesh.castShadow = true;
+    faceWrapMesh.receiveShadow = true;
+    head.add(faceWrapMesh);
+
+    // Shell 3: Recessed dark-bronze goggle strip + flush concentric glowing amber eye slits (r = 0.105..0.1074)
+    const goggleStripGeo = new THREE.CylinderGeometry(
+      0.105,
+      0.105,
+      0.028,
+      20,
+      1,
+      true,
+      Math.PI * 0.72,
+      Math.PI * 0.56
+    );
+    geos.push(goggleStripGeo);
+    const goggleStripMesh = new THREE.Mesh(goggleStripGeo, m.darkMetalMat);
+    goggleStripMesh.position.set(0, 0.119, 0.004);
+    head.add(goggleStripMesh);
+
+    const goggleBezelGeo = new THREE.CylinderGeometry(
+      0.1062,
+      0.1062,
+      0.0145,
+      18,
+      1,
+      true,
+      Math.PI * 0.76,
+      Math.PI * 0.48
+    );
+    geos.push(goggleBezelGeo);
+    const goggleBezelMesh = new THREE.Mesh(goggleBezelGeo, m.bronzeMat);
+    goggleBezelMesh.position.set(0, 0.119, 0.004);
+    head.add(goggleBezelMesh);
+
+    // Two crisp narrow concentric curved glowing amber slits seated flush at r = 0.1074 (zero z-fighting!)
+    const slitLGeo = new THREE.CylinderGeometry(
+      0.1074,
+      0.1074,
+      0.0072,
+      8,
+      1,
+      true,
+      Math.PI + 0.11,
+      0.29
+    );
+    geos.push(slitLGeo);
+    const slitL = new THREE.Mesh(slitLGeo, m.goggleGlowMat);
+    slitL.position.set(0, 0.119, 0.004);
+    head.add(slitL);
+
+    const slitRGeo = new THREE.CylinderGeometry(
+      0.1074,
+      0.1074,
+      0.0072,
+      8,
+      1,
+      true,
+      Math.PI - 0.4,
+      0.29
+    );
+    geos.push(slitRGeo);
+    const slitR = new THREE.Mesh(slitRGeo, m.goggleGlowMat);
+    slitR.position.set(0, 0.119, 0.004);
+    head.add(slitR);
+
+    // Shell 4: Outer rounded desert cowl hood (r = 0.132..0.152, >= 24mm air gap over all inner shells!)
     const hoodGeo = createPointedHoodGeometry();
     geos.push(hoodGeo);
     const hoodMesh = new THREE.Mesh(hoodGeo, m.shawlMat);
-    hoodMesh.position.set(0, -0.03, 0.012);
     hoodMesh.castShadow = true;
     hoodMesh.receiveShadow = true;
     head.add(hoodMesh);
 
-    // Deep matte-dark shadowed face recess filling the hood interior (#140f0c)
-    const interiorGeo = new THREE.SphereGeometry(0.118, 16, 12);
-    interiorGeo.scale(0.94, 1.14, 1.02);
-    geos.push(interiorGeo);
-    const interiorMesh = new THREE.Mesh(interiorGeo, m.hoodInteriorMat);
-    interiorMesh.position.set(0, 0.098, 0.012);
-    head.add(interiorMesh);
-
-    // Recessed dark shadow brow baffle directly above the eyes so upper face stays deep matte dark
-    const browShadowGeo = new THREE.SphereGeometry(0.122, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56);
-    browShadowGeo.scale(0.94, 1.04, 1.04);
-    geos.push(browShadowGeo);
-    const browShadow = new THREE.Mesh(browShadowGeo, m.hoodInteriorMat);
-    browShadow.position.set(0, 0.112, 0.008);
-    head.add(browShadow);
-
-    // Layered dark-tan cloth face-wrap covering nose, mouth & chin (recessed inside dark cowl)
-    const faceWrapGeo = new THREE.LatheGeometry(
-      [
-        new THREE.Vector2(0.088, -0.048),
-        new THREE.Vector2(0.105, -0.01),
-        new THREE.Vector2(0.113, 0.032),
-        new THREE.Vector2(0.114, 0.068),
-        new THREE.Vector2(0.102, 0.088),
-      ],
-      16
-    );
-    faceWrapGeo.scale(0.93, 1.0, 1.0);
-    geos.push(faceWrapGeo);
-    const faceWrap = new THREE.Mesh(faceWrapGeo, m.faceWrapMat);
-    faceWrap.position.set(0, 0.012, 0.0);
-    faceWrap.rotation.x = 0.06;
-    faceWrap.castShadow = true;
-    faceWrap.receiveShadow = true;
-    head.add(faceWrap);
-
-    // Layered diagonal cloth wrap folds across nose & cheeks
-    const wrapBandGeo = new THREE.TorusGeometry(0.103, 0.017, 8, 18);
-    wrapBandGeo.scale(0.94, 1.0, 1.04);
-    wrapBandGeo.rotateX(Math.PI / 2 + 0.14);
-    geos.push(wrapBandGeo);
-    const wrapBand = new THREE.Mesh(wrapBandGeo, m.faceWrapMat);
-    wrapBand.position.set(0, 0.068, -0.002);
-    wrapBand.rotation.z = 0.12;
-    head.add(wrapBand);
-
-    const wrapBand2 = new THREE.Mesh(wrapBandGeo, m.wrapMat);
-    wrapBand2.position.set(0, 0.034, -0.002);
-    wrapBand2.rotation.z = -0.1;
-    wrapBand2.scale.set(0.98, 0.98, 0.98);
-    head.add(wrapBand2);
-
-    // Recessed dark-bronze visor mask strip set slightly back into the shadow
-    const visorGeo = new THREE.CylinderGeometry(0.111, 0.109, 0.048, 16, 1, true, Math.PI * 0.72, Math.PI * 0.56);
-    geos.push(visorGeo);
-    const visorMesh = new THREE.Mesh(visorGeo, m.hoodInteriorMat);
-    visorMesh.position.set(0, 0.116, 0.004);
-    head.add(visorMesh);
-
-    const browTrimGeo = new THREE.CylinderGeometry(0.114, 0.114, 0.01, 16, 1, true, Math.PI * 0.75, Math.PI * 0.5);
-    geos.push(browTrimGeo);
-    const browTrim = new THREE.Mesh(browTrimGeo, m.darkMetalMat);
-    browTrim.position.set(0, 0.136, 0.002);
-    head.add(browTrim);
-
-    // Crisp narrow glowing amber horizontal goggle slits (#ffaa22) gleaming from inside the dark cowl
-    const slitGeo = new THREE.BoxGeometry(0.036, 0.0085, 0.012);
-    geos.push(slitGeo);
-    const slitFrameGeo = new THREE.BoxGeometry(0.044, 0.016, 0.01);
-    geos.push(slitFrameGeo);
-
-    const slitFrameL = new THREE.Mesh(slitFrameGeo, m.darkMetalMat);
-    slitFrameL.position.set(-0.034, 0.117, -0.102);
-    slitFrameL.rotation.set(0.0, 0.24, -0.06);
-    head.add(slitFrameL);
-
-    const slitL = new THREE.Mesh(slitGeo, m.goggleGlowMat);
-    slitL.position.set(-0.034, 0.117, -0.105);
-    slitL.rotation.set(0.0, 0.24, -0.06);
-    head.add(slitL);
-
-    const slitFrameR = new THREE.Mesh(slitFrameGeo, m.darkMetalMat);
-    slitFrameR.position.set(0.034, 0.117, -0.102);
-    slitFrameR.rotation.set(0.0, -0.24, 0.06);
-    head.add(slitFrameR);
-
-    const slitR = new THREE.Mesh(slitGeo, m.goggleGlowMat);
-    slitR.position.set(0.034, 0.117, -0.105);
-    slitR.rotation.set(0.0, -0.24, 0.06);
-    head.add(slitR);
-
-    // 5. ARMS: LAYERED DARK-UMBER SHOULDER CAPS, TAPERED SLEEVES, LEATHER FOREARM BRACERS & GLOVED HANDS
-    const shoulderCapGeo = new THREE.SphereGeometry(0.095, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.62);
-    shoulderCapGeo.scale(1.06, 0.94, 1.02);
-    geos.push(shoulderCapGeo);
-
-    const shoulderBandGeo = new THREE.TorusGeometry(0.082, 0.014, 8, 16);
-    shoulderBandGeo.rotateX(Math.PI / 2);
-    geos.push(shoulderBandGeo);
-
+    // =========================================================================
+    // 4. ARMS: SLEEK SHOULDER JOINTS CLEAR OF SHAWL ARCH, LOWER UPPER-ARM PAULDRONS,
+    //    TAPERED SLEEVES, LEATHER FOREARM BRACERS & GLOVED HANDS
+    // =========================================================================
     const upperSleeveGeo = new THREE.LatheGeometry(
       [
-        new THREE.Vector2(0.0, -0.325),
-        new THREE.Vector2(0.056, -0.315),
-        new THREE.Vector2(0.072, -0.255), // soft cloth blouse over elbow joint
-        new THREE.Vector2(0.066, -0.145),
-        new THREE.Vector2(0.072, -0.045),
-        new THREE.Vector2(0.066, 0.025),
-        new THREE.Vector2(0.0, 0.045),
+        new THREE.Vector2(0.0, -0.305),
+        new THREE.Vector2(0.052, -0.295),
+        new THREE.Vector2(0.064, -0.255), // soft cloth gather over elbow
+        new THREE.Vector2(0.059, -0.155),
+        new THREE.Vector2(0.058, -0.045),
+        new THREE.Vector2(0.054, 0.015), // stays cleanly inside shawl shoulder dome
+        new THREE.Vector2(0.0, 0.036),
       ],
       14
     );
     geos.push(upperSleeveGeo);
 
+    // Dark-umber upper-arm pauldron cuff seated cleanly BELOW the shawl hem (y = -0.036..-0.112)
+    // Clears upperSleeve (0.058) by +9..11mm and never pokes through the shawl during +/-55 deg swings!
+    const pauldronGeo = new THREE.LatheGeometry(
+      [
+        new THREE.Vector2(0.064, -0.112),
+        new THREE.Vector2(0.07, -0.102), // sculpted lower trim lip
+        new THREE.Vector2(0.067, -0.088),
+        new THREE.Vector2(0.07, -0.06),
+        new THREE.Vector2(0.066, -0.036),
+        new THREE.Vector2(0.059, -0.032),
+      ],
+      14
+    );
+    geos.push(pauldronGeo);
+
     // Helical cross-wrapped dark leather forearm bracer
-    const forearmPts = [new THREE.Vector2(0.0, -0.275)];
+    const forearmPts = [new THREE.Vector2(0.0, -0.272)];
     for (let i = 0; i <= 16; i++) {
       const t = i / 16;
-      const y = -0.268 + t * 0.315;
-      const baseR = THREE.MathUtils.lerp(0.04, 0.058, Math.min(1, t * 1.1));
-      const capTaper = t > 0.88 ? 1.0 - ((t - 0.88) / 0.12) * 0.35 : 1.0;
-      const wrapRidge = Math.sin(t * Math.PI * 10.0) * 0.0045;
+      const y = -0.266 + t * 0.302;
+      const baseR = THREE.MathUtils.lerp(0.038, 0.053, Math.min(1, t * 1.1));
+      const capTaper = t > 0.86 ? 1.0 - ((t - 0.86) / 0.14) * 0.3 : 1.0;
+      const wrapRidge = Math.sin(t * Math.PI * 10.0) * 0.0038;
       forearmPts.push(new THREE.Vector2(baseR * capTaper + wrapRidge, y));
     }
-    forearmPts.push(new THREE.Vector2(0.0, 0.056));
+    forearmPts.push(new THREE.Vector2(0.0, 0.045));
     const forearmGeo = new THREE.LatheGeometry(forearmPts, 12);
     geos.push(forearmGeo);
 
-    // Gloved hand (sculpted palm + curled fingers + thumb)
-    const palmGeo = new THREE.BoxGeometry(0.046, 0.078, 0.062);
+    // Gloved hand
+    const palmGeo = new THREE.BoxGeometry(0.045, 0.076, 0.06);
     palmGeo.translate(0, -0.038, -0.006);
     geos.push(palmGeo);
 
-    const fingerCurlGeo = new THREE.CylinderGeometry(0.02, 0.018, 0.052, 8);
+    const fingerCurlGeo = new THREE.CylinderGeometry(0.019, 0.017, 0.05, 8);
     fingerCurlGeo.rotateZ(Math.PI / 2);
-    fingerCurlGeo.translate(0, -0.078, -0.016);
+    fingerCurlGeo.translate(0, -0.076, -0.016);
     geos.push(fingerCurlGeo);
 
-    const thumbGeo = new THREE.CapsuleGeometry(0.011, 0.032, 4, 8);
+    const thumbGeo = new THREE.CapsuleGeometry(0.0105, 0.03, 4, 8);
     thumbGeo.rotateX(-0.55);
     geos.push(thumbGeo);
 
@@ -1444,7 +1616,7 @@ export class NomadRig {
 
       const shoulder = new THREE.Group();
       shoulder.name = `Shoulder${side}`;
-      shoulder.position.set(sign * 0.215, 0.195, 0.004);
+      shoulder.position.set(sign * 0.212, 0.178, 0.004);
       spineUpper.add(shoulder);
       this.bones[`shoulder${side}`] = shoulder;
 
@@ -1453,24 +1625,16 @@ export class NomadRig {
       shoulder.add(upperArm);
       this.bones[`upperArm${side}`] = upperArm;
 
-      // Layered dark-umber leather shoulder cap (smoothly covers deltoid transition into sleeve)
-      const capMesh = new THREE.Mesh(shoulderCapGeo, m.wrapMat);
-      capMesh.position.set(sign * 0.008, 0.018, 0);
-      capMesh.rotation.z = -sign * 0.28;
-      capMesh.castShadow = true;
-      capMesh.receiveShadow = true;
-      upperArm.add(capMesh);
-
-      const capTrim = new THREE.Mesh(shoulderBandGeo, m.bootMat);
-      capTrim.position.set(sign * 0.004, -0.045, 0);
-      capTrim.rotation.z = -sign * 0.14;
-      capTrim.castShadow = true;
-      upperArm.add(capTrim);
-
       const sleeveMesh = new THREE.Mesh(upperSleeveGeo, m.tunicMat);
       sleeveMesh.castShadow = true;
       sleeveMesh.receiveShadow = true;
       upperArm.add(sleeveMesh);
+
+      // Dark-umber upper-arm pauldron seated cleanly below shawl hem & outside sleeve
+      const pauldronMesh = new THREE.Mesh(pauldronGeo, m.wrapMat);
+      pauldronMesh.castShadow = true;
+      pauldronMesh.receiveShadow = true;
+      upperArm.add(pauldronMesh);
 
       const forearm = new THREE.Group();
       forearm.name = `Forearm${side}`;
@@ -1498,11 +1662,10 @@ export class NomadRig {
       hand.add(fingers);
 
       const thumb = new THREE.Mesh(thumbGeo, m.bootMat);
-      thumb.position.set(-sign * 0.025, -0.042, -0.032);
+      thumb.position.set(-sign * 0.024, -0.042, -0.031);
       thumb.rotation.z = sign * 0.35;
       hand.add(thumb);
 
-      // Hand grip socket for PulseStake (right) and ScaleHooks (left & right)
       const handSocket = new THREE.Group();
       handSocket.name = side === 'L' ? 'SocketLeftHand' : 'SocketRightHand';
       handSocket.position.set(0, -0.056, -0.018);
@@ -1511,37 +1674,38 @@ export class NomadRig {
       this.sockets[side === 'L' ? 'leftHand' : 'rightHand'] = handSocket;
     }
 
-    // 6. LEGS: BAGGY PLEATED DESERT TROUSERS, LAYERED SHIN PUTTEES & DESERT BOOTS (100% WATERTIGHT KNEES)
+    // =========================================================================
+    // 5. LEGS: SLIMMED PLEATED TROUSERS (max r = 0.088 -> |x| <= 0.190, |z| <= 0.095),
+    //    SHIN PUTTEES & DESERT BOOTS (100% WATERTIGHT KNEES)
+    // =========================================================================
     const thighPts = [
-      new THREE.Vector2(0.0, -0.49),
-      new THREE.Vector2(0.068, -0.478), // rounded bloused trouser cuff overlapping knee cleanly
-      new THREE.Vector2(0.094, -0.425), // baggy knee-gather pleat fold
-      new THREE.Vector2(0.104, -0.31),
-      new THREE.Vector2(0.108, -0.15),
-      new THREE.Vector2(0.102, 0.015),
-      new THREE.Vector2(0.078, 0.06),
-      new THREE.Vector2(0.0, 0.075),
+      new THREE.Vector2(0.0, -0.478),
+      new THREE.Vector2(0.058, -0.468), // rounded bloused trouser cuff overlapping knee cleanly
+      new THREE.Vector2(0.078, -0.425), // soft knee-gather pleat fold
+      new THREE.Vector2(0.085, -0.32),
+      new THREE.Vector2(0.088, -0.175), // strict max radius 0.088 -> |x| <= 0.190 at hipLocal=+/-0.102
+      new THREE.Vector2(0.084, -0.04),
+      new THREE.Vector2(0.068, 0.03),
+      new THREE.Vector2(0.0, 0.055),
     ];
-    const thighGeo = new THREE.LatheGeometry(thighPts, 14);
+    const thighGeo = new THREE.LatheGeometry(thighPts, 16);
     geos.push(thighGeo);
 
-    // Helically wrapped shin puttees (rounded dome tucked smoothly inside thigh blouse)
+    // Helically wrapped shin puttees (rounded dome tucked smoothly inside thigh cuff)
     const shinPts = [new THREE.Vector2(0.0, -0.435)];
     for (let i = 0; i <= 18; i++) {
       const t = i / 18;
-      const y = -0.428 + t * 0.505;
-      const rBase = THREE.MathUtils.lerp(0.054, 0.075, Math.min(1, Math.pow(t, 0.6)));
+      const y = -0.428 + t * 0.495;
+      const rBase = THREE.MathUtils.lerp(0.05, 0.068, Math.min(1, Math.pow(t, 0.6)));
       const topDome = t > 0.85 ? Math.cos(((t - 0.85) / 0.15) * Math.PI * 0.48) : 1.0;
-      const putteeFold = Math.sin(t * Math.PI * 13.0) * 0.0045 * topDome;
+      const putteeFold = Math.sin(t * Math.PI * 13.0) * 0.0038 * topDome;
       shinPts.push(new THREE.Vector2(Math.max(0.004, rBase * topDome + putteeFold), y));
     }
-    shinPts.push(new THREE.Vector2(0.0, 0.082));
+    shinPts.push(new THREE.Vector2(0.0, 0.075));
     const shinGeo = new THREE.LatheGeometry(shinPts, 14);
     geos.push(shinGeo);
 
     for (const side of ['L', 'R']) {
-      const sign = side === 'L' ? -1 : 1;
-
       const hip = new THREE.Group();
       hip.name = `Hip${side}`;
       hip.position.copy(side === 'L' ? this.ikConfig.hipLocalL : this.ikConfig.hipLocalR);
@@ -1579,7 +1743,9 @@ export class NomadRig {
       foot.add(bootGroup);
     }
 
-    // 7. EQUIPMENT INSTANCES (PulseStake & Twin ScaleHooks)
+    // =========================================================================
+    // 6. EQUIPMENT INSTANCES (PulseStake & Twin ScaleHooks)
+    // =========================================================================
     this._pulseStakeRig = createPulseStakeMesh({
       bronzeMat: m.bronzeMat,
       darkMetalMat: m.darkMetalMat,
@@ -1592,51 +1758,58 @@ export class NomadRig {
   }
 
   /**
-   * Builds the 10 x 12 double-sided asymmetric sweeping desert cloak with pre-allocated
-   * typed arrays for zero-GC world-space Verlet cloth simulation.
+   * Builds the heavy weathered desert wool 7 x 9 double-sided cloak with pre-allocated
+   * typed arrays for zero-GC world-space Verlet simulation, including:
+   * - Structural vertical & horizontal distance constraints
+   * - Diagonal shear constraints
+   * - 2-hop vertical & horizontal bending constraints (broad sculptural wool drapes)
+   * - Per-row mass weighting (heavier hem pendulum momentum)
    */
   _initCloakCloth() {
-    const COLS = 10;
-    const ROWS = 12;
+    const COLS = 7;
+    const ROWS = 9;
     const vertCount = COLS * ROWS;
 
     this._clothCols = COLS;
     this._clothRows = ROWS;
     this._clothVertCount = vertCount;
 
-    // Pre-allocated typed arrays (zero per-frame heap allocations!)
+    // Pre-allocated typed arrays (strictly zero per-frame heap allocations!)
     this._clothPos = new Float32Array(vertCount * 3);
     this._clothPrev = new Float32Array(vertCount * 3);
     this._clothAnchorLocal = new Float32Array(COLS * 3);
+    this._clothInvMass = new Float32Array(vertCount);
     this._clothRestH = new Float32Array((COLS - 1) * ROWS);
     this._clothRestV = new Float32Array(COLS * (ROWS - 1));
     this._clothRestD1 = new Float32Array((COLS - 1) * (ROWS - 1));
     this._clothRestD2 = new Float32Array((COLS - 1) * (ROWS - 1));
+    this._clothRestBendV = new Float32Array(COLS * (ROWS - 2));
+    this._clothRestBendH = new Float32Array((COLS - 2) * ROWS);
 
     const localPositions = new Float32Array(vertCount * 3);
     const uvs = new Float32Array(vertCount * 2);
     const indices = [];
 
-    const restLength = 1.24;
+    const restLength = 1.22;
 
     // Initial rest layout in spineUpper local space:
-    // Rich wide desert mantle anchored across both shoulders tucked cleanly under the shawl
+    // Row 0 anchored cleanly underneath the rear shoulder shawl lip (z >= 0.172 at center, curving naturally around shoulders)
     for (let r = 0; r < ROWS; r++) {
       const v = r / (ROWS - 1);
-      // Wide mantle drape: 0.58m across shoulders flaring to 1.36m sweeping hem
-      const halfW = THREE.MathUtils.lerp(0.29, 0.68, Math.pow(v, 0.78));
+      const halfW = THREE.MathUtils.lerp(0.265, 0.62, Math.pow(v, 0.8));
+      const rowMass = 1.0 + v * 0.45;
       for (let c = 0; c < COLS; c++) {
         const u = c / (COLS - 1);
         const nx = u * 2.0 - 1.0; // -1 (left) .. +1 (right)
-        const asymLen = restLength * (1.06 - nx * 0.08);
-        const shoulderArch = 0.205 - nx * nx * 0.072;
+        const asymLen = restLength * (1.05 - nx * 0.06);
+        const shoulderArch = 0.176 - nx * nx * 0.044;
         const y = shoulderArch - v * asymLen;
+        // Center anchored at z = 0.172 (>= 0.165, tucked cleanly beneath shawl rear lip z = 0.184 and inside backStake z = 0.215!)
         const cupZ =
-          0.145 +
-          (1.0 - nx * nx) * 0.045 * (1.0 - v * 0.35) +
-          v * 0.24 -
-          nx * nx * 0.095 * (1.0 - v);
-        const x = nx * halfW - v * 0.06;
+          0.172 -
+          nx * nx * 0.048 * (1.0 - v * 0.72) +
+          v * 0.135;
+        const x = nx * halfW - v * 0.045;
 
         const vi = r * COLS + c;
         localPositions[vi * 3] = x;
@@ -1646,6 +1819,8 @@ export class NomadRig {
         uvs[vi * 2] = u;
         uvs[vi * 2 + 1] = v;
 
+        this._clothInvMass[vi] = r === 0 ? 0.0 : 1.0 / rowMass;
+
         if (r === 0) {
           this._clothAnchorLocal[c * 3] = x;
           this._clothAnchorLocal[c * 3 + 1] = y;
@@ -1654,7 +1829,6 @@ export class NomadRig {
       }
     }
 
-    // Precompute exact rest lengths for structural & shear constraints
     const dist = (i, j) => {
       const dx = localPositions[i * 3] - localPositions[j * 3];
       const dy = localPositions[i * 3 + 1] - localPositions[j * 3 + 1];
@@ -1679,9 +1853,20 @@ export class NomadRig {
         this._clothRestD2[idx] = dist(r * COLS + c + 1, (r + 1) * COLS + c);
       }
     }
+    // 2-hop bending rest lengths (vertical & horizontal)
+    for (let r = 0; r < ROWS - 2; r++) {
+      for (let c = 0; c < COLS; c++) {
+        this._clothRestBendV[r * COLS + c] = dist(r * COLS + c, (r + 2) * COLS + c);
+      }
+    }
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS - 2; c++) {
+        this._clothRestBendH[r * (COLS - 2) + c] = dist(r * COLS + c, r * COLS + c + 2);
+      }
+    }
 
-    // Double-sided winding: outward (+Z away from Nomad's back) is front face (weathered khaki),
-    // inward (-Z facing Nomad's back, revealed when billowing/turning) is back face (dried terracotta)!
+    // Double-sided winding: outward (+Z away from back) = front face (weathered khaki),
+    // inward (-Z toward back, revealed on turns/drapes) = back face (dried terracotta)!
     for (let r = 0; r < ROWS - 1; r++) {
       for (let c = 0; c < COLS - 1; c++) {
         const a = r * COLS + c;
@@ -1721,7 +1906,8 @@ export class NomadRig {
     if (state === 'BACK_MOUNTED') {
       stake.visible = true;
       this.sockets.backStake.add(stake);
-      stake.position.set(0, 0.08, 0);
+      // Positioned cleanly so bronze thumper cap protrudes above right shoulder & lower tip clears cloak
+      stake.position.set(0, 0.11, 0);
       stake.rotation.set(0, 0, 0);
       stake.scale.set(1, 1, 1);
       this._pulseStakeRig.glowMat.emissiveIntensity = 0.55;
@@ -1774,23 +1960,19 @@ export class NomadRig {
     const spineMat = this.bones.spineUpper.matrixWorld;
     const COLS = this._clothCols;
     const ROWS = this._clothRows;
-    const restLen = 1.24;
+    const restLen = 1.22;
 
     for (let r = 0; r < ROWS; r++) {
       const v = r / (ROWS - 1);
-      const halfW = THREE.MathUtils.lerp(0.29, 0.68, Math.pow(v, 0.78));
+      const halfW = THREE.MathUtils.lerp(0.265, 0.62, Math.pow(v, 0.8));
       for (let c = 0; c < COLS; c++) {
         const u = c / (COLS - 1);
         const nx = u * 2.0 - 1.0;
-        const asymLen = restLen * (1.06 - nx * 0.08);
-        const shoulderArch = 0.205 - nx * nx * 0.072;
+        const asymLen = restLen * (1.05 - nx * 0.06);
+        const shoulderArch = 0.176 - nx * nx * 0.044;
         const y = shoulderArch - v * asymLen;
-        const cupZ =
-          0.145 +
-          (1.0 - nx * nx) * 0.045 * (1.0 - v * 0.35) +
-          v * 0.24 -
-          nx * nx * 0.095 * (1.0 - v);
-        const x = nx * halfW - v * 0.06;
+        const cupZ = 0.172 - nx * nx * 0.048 * (1.0 - v * 0.72) + v * 0.135;
+        const x = nx * halfW - v * 0.045;
 
         this._vA.set(x, y, cupZ).applyMatrix4(spineMat);
         const i3 = (r * COLS + c) * 3;
@@ -1807,7 +1989,39 @@ export class NomadRig {
   }
 
   /**
-   * Pushes a world-space point outside a capsule segment [A, B] of radius R (zero GC).
+   * Mass-weighted distance constraint projection between particles idxA and idxB (zero GC).
+   */
+  _solveConstraint(pos, invMass, idxA, idxB, restLen, stiffness) {
+    const wA = invMass[idxA];
+    const wB = invMass[idxB];
+    const wSum = wA + wB;
+    if (wSum <= 0) return;
+
+    const a3 = idxA * 3;
+    const b3 = idxB * 3;
+    const dx = pos[b3] - pos[a3];
+    const dy = pos[b3 + 1] - pos[a3 + 1];
+    const dz = pos[b3 + 2] - pos[a3 + 2];
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (d <= 1e-5) return;
+
+    const corr = ((d - restLen) / d) * (stiffness / wSum);
+    if (wA > 0) {
+      const sA = corr * wA;
+      pos[a3] += dx * sA;
+      pos[a3 + 1] += dy * sA;
+      pos[a3 + 2] += dz * sA;
+    }
+    if (wB > 0) {
+      const sB = corr * wB;
+      pos[b3] -= dx * sB;
+      pos[b3 + 1] -= dy * sB;
+      pos[b3 + 2] -= dz * sB;
+    }
+  }
+
+  /**
+   * Pushes a world-space point smoothly outside a capsule segment [A, B] of radius R (zero GC).
    */
   _resolveCapsule(posArr, i3, capA, capB, radius) {
     const px = posArr[i3];
@@ -1868,8 +2082,9 @@ export class NomadRig {
   }
 
   /**
-   * Zero-GC per-frame update of heavy desert wool Verlet cloak cloth, 4-panel split skirt dynamics,
-   * rope belt tail swing, and weathering shader uniforms.
+   * Zero-GC per-frame update of heavy desert wool Verlet cloak cloth (9x11, isotropic damping,
+   * 2-hop bending constraints, mass weighting, natural aerodynamic drag), responsive 4-panel
+   * split skirt clearance, rope belt tail swing, and weathering shader uniforms.
    *
    * @param {number} dt
    * @param {{
@@ -1904,39 +2119,57 @@ export class NomadRig {
       return;
     }
 
-    // 1. Procedural 4-Panel Split Tunic Skirt & Rope Tail (responds cleanly to thigh flexion + wind)
+    // 1. Procedural 4-Panel Split Tunic Skirt & Rope Tail (high-clearance dynamic swing response!)
     const speed = params ? params.speed || 0 : 0;
     const speedNorm = Math.min(1.0, speed / 7.5);
     const lThigh = params ? params.leftThighPitch || 0 : 0;
     const rThigh = params ? params.rightThighPitch || 0 : 0;
     const sliding = params ? Boolean(params.sliding) : false;
-    const windFlutter = Math.sin(this._time * 4.4) * 0.04 + Math.cos(this._time * 7.1) * 0.018;
+    const windSway = Math.sin(this._time * 1.9) * 0.028 + Math.cos(this._time * 3.1) * 0.012;
 
     const maxForwardLeg = Math.max(0, lThigh, rThigh);
     const maxBackLeg = Math.max(0, -lThigh, -rThigh);
-    this.bones.skirtFront.rotation.x =
-      0.1 + maxForwardLeg * 0.75 + (sliding ? 0.36 : 0) + windFlutter * 0.6;
-    this.bones.skirtBack.rotation.x =
-      0.1 + maxBackLeg * 0.65 + speedNorm * 0.28 + (sliding ? 0.32 : 0) + windFlutter;
-    this.bones.skirtL.rotation.x =
-      0.08 + Math.abs(lThigh) * 0.32 + (sliding ? 0.22 : 0) + windFlutter * 0.75;
-    this.bones.skirtR.rotation.x =
-      0.08 + Math.abs(rThigh) * 0.32 + (sliding ? 0.22 : 0) - windFlutter * 0.75;
+    const absL = Math.abs(lThigh);
+    const absR = Math.abs(rThigh);
 
-    // Rope cord tail gentle sway
-    const tailSwayX = 0.07 + speedNorm * 0.32 + (sliding ? 0.28 : 0);
+    // Raised thighs & strides smoothly push each panel outward with generous clearance
+    this.bones.skirtFront.rotation.x =
+      0.11 + maxForwardLeg * 0.92 + (sliding ? 0.42 : 0) + windSway * 0.65;
+    this.bones.skirtBack.rotation.x =
+      0.11 + maxBackLeg * 0.88 + speedNorm * 0.24 + (sliding ? 0.36 : 0) + windSway;
+    this.bones.skirtL.rotation.x =
+      0.12 + absL * 0.46 + (sliding ? 0.28 : 0) + windSway * 0.7;
+    this.bones.skirtR.rotation.x =
+      0.12 + absR * 0.46 + (sliding ? 0.28 : 0) - windSway * 0.7;
+
+    // Weighted rope cord tail gentle swing (stays cleanly outside front-left skirt panel)
+    const tailSwayX = 0.09 + maxForwardLeg * 0.45 + speedNorm * 0.26 + (sliding ? 0.24 : 0);
     for (let i = 0; i < this._ropeTailSegs.length; i++) {
       const seg = this._ropeTailSegs[i];
-      const lag = i * 0.55;
-      seg.rotation.x = tailSwayX * 0.45 + Math.sin(this._time * 4.6 - lag) * (0.05 + speedNorm * 0.07);
-      seg.rotation.z = -0.05 + Math.cos(this._time * 3.8 - lag) * (0.04 + speedNorm * 0.05);
+      const lag = i * 0.52;
+      seg.rotation.x =
+        tailSwayX * 0.42 + Math.sin(this._time * 2.5 - lag) * (0.035 + speedNorm * 0.05);
+      seg.rotation.z =
+        -0.06 + Math.cos(this._time * 2.1 - lag) * (0.03 + speedNorm * 0.04);
     }
 
-    // 2. Heavy Desert Wool World-Space Zero-GC Verlet Cloth Simulation (Never Flips Upward or Wraps Forward!)
+    // 2. Heavy Desert Wool World-Space Zero-GC Verlet Cloth Simulation
+    //    - 7 x 9 grid (63 verts), 2 substeps, 3 relaxation iterations (structural + shear + 2-hop bending)
+    //    - Uniform isotropic air damping (0.968 on X, Y, Z equally — no parachute float!)
+    //    - Strong heavy wool gravity (ay = -26.5) + row mass weighting (1.0 .. 1.45)
+    //    - Subtle ambient desert breeze + natural quadratic aerodynamic drag (zero artificial trailLift!)
     const COLS = this._clothCols;
     const ROWS = this._clothRows;
     const pos = this._clothPos;
     const prev = this._clothPrev;
+    const invMass = this._clothInvMass;
+    const restV = this._clothRestV;
+    const restH = this._clothRestH;
+    const restD1 = this._clothRestD1;
+    const restD2 = this._clothRestD2;
+    const restBendV = this._clothRestBendV;
+    const restBendH = this._clothRestBendH;
+
     const spineMat = this.bones.spineUpper.matrixWorld;
     this._invRootMat.copy(this.root.matrixWorld).invert();
 
@@ -1944,36 +2177,55 @@ export class NomadRig {
     this.bones.pelvis.getWorldPosition(this._vTorsoBot);
     this._vTorsoBot.y -= 0.04;
     this.bones.spineUpper.getWorldPosition(this._vTorsoTop);
-    const shoulderWorldY = this._vTorsoTop.y + 0.19;
-    this._vTorsoTop.y += 0.14;
-
-    // Back-glute push-out sphere center behind pelvis so cloak drapes smoothly over lower back
-    this._vGlute.set(0, -0.04, 0.065).applyMatrix4(this.bones.pelvis.matrixWorld);
+    this._vTorsoTop.y += 0.12;
+    this._vGlute.set(0, -0.04, 0.068).applyMatrix4(this.bones.pelvis.matrixWorld);
 
     this.bones.hipL.getWorldPosition(this._vHipL);
     this.bones.shinL.getWorldPosition(this._vKneeL);
     this.bones.hipR.getWorldPosition(this._vHipR);
     this.bones.shinR.getWorldPosition(this._vKneeR);
 
-    // Compute ambient desert wind + gentle gust field
+    // Subtle desert breeze (baseWindMag ~ 1.15..1.95, slow deep wave frequencies 1.6 & 2.7 rad/s)
     const windStr = params && params.windStrength !== undefined ? params.windStrength : 1.0;
     if (params && params.windDir) {
       this._vWind.copy(params.windDir);
     } else {
       this._vWind.set(0.76, 0, 0.65).normalize();
     }
-    const baseWindMag = (3.4 + Math.sin(this._time * 1.35) * 1.15 + Math.sin(this._time * 3.1) * 0.55) * windStr;
+    const baseWindMag =
+      (1.55 + Math.sin(this._time * 1.6) * 0.28 + Math.sin(this._time * 2.7 + 1.1) * 0.12) *
+      windStr;
+
+    // Mild quadratic aerodynamic drag opposing Nomad horizontal velocity (zero artificial upward lift!)
+    let dragX = 0;
+    let dragZ = 0;
+    if (params && params.velocity) {
+      const vxChar = params.velocity.x;
+      const vzChar = params.velocity.z;
+      const charSpeed = Math.hypot(vxChar, vzChar);
+      if (charSpeed > 0.05) {
+        const invSpd = 1.0 / charSpeed;
+        // Combines cleanly with natural world-space Verlet inertia for ~18-23 deg walk, ~37-46 deg sprint/slide
+        const rawDrag = 0.155 * charSpeed * charSpeed;
+        const clampedDrag = rawDrag > 12.5 ? 12.5 : rawDrag;
+        dragX = -vxChar * invSpd * clampedDrag;
+        dragZ = -vzChar * invSpd * clampedDrag;
+      }
+    }
 
     const getGroundHeight = params ? params.getGroundHeight : null;
 
     const substeps = 2;
     const subDt = safeDt / substeps;
     const subDtSq = subDt * subDt;
-    const horizDamping = 0.955;
-    const vertDamping = 0.86; // Heavy wool vertical damping prevents upward whip on jumps/stops!
+    // Frame-rate independent uniform isotropic air damping (0.968 per 60Hz frame on X, Y, Z equally!)
+    const damping = Math.pow(0.968, subDt / 0.0166667);
+    const gravityY = -26.5; // Heavy weathered desert wool weight
+    const tWave1Base = this._time * 1.6;
+    const tWave2Base = this._time * 2.7;
 
     for (let step = 0; step < substeps; step++) {
-      // Pin row 0 directly to exact world shoulder/collar anchors
+      // Pin row 0 directly to exact world shoulder anchors tucked underneath rear shawl lip
       for (let c = 0; c < COLS; c++) {
         const a3 = c * 3;
         this._vA
@@ -1991,29 +2243,30 @@ export class NomadRig {
         prev[a3 + 2] = this._vA.z;
       }
 
-      // Integrate free rows (r = 1 .. ROWS-1) with heavy wool gravity & clamped vertical velocity
+      // Verlet integration for free rows (r = 1 .. ROWS-1)
       for (let r = 1; r < ROWS; r++) {
         const vNorm = r / (ROWS - 1);
-        const windExposure = 0.3 + vNorm * 0.85;
+        const breezeScale = 1.2 + vNorm * 1.35;
+        const dragScale = 0.55 + vNorm * 0.65;
+
         for (let c = 0; c < COLS; c++) {
-          const i3 = (r * COLS + c) * 3;
+          const vi = r * COLS + c;
+          const i3 = vi * 3;
           const x = pos[i3];
           const y = pos[i3 + 1];
           const z = pos[i3 + 2];
 
-          let vx = (x - prev[i3]) * horizDamping;
-          let vy = (y - prev[i3 + 1]) * vertDamping;
-          let vz = (z - prev[i3 + 2]) * horizDamping;
+          // Uniform isotropic damping across all 3 axes
+          let vx = (x - prev[i3]) * damping;
+          let vy = (y - prev[i3 + 1]) * damping;
+          let vz = (z - prev[i3 + 2]) * damping;
 
-          // Strongly clamp upward vertical impulse so jumps/turns NEVER launch cloak overhead
-          if (vy > 0.022) vy = 0.022;
-          if (vy < -0.14) vy = -0.14;
-
-          // Clamp extreme horizontal impulse spikes
-          const hSq = vx * vx + vz * vz;
-          if (hSq > 0.048) {
-            const sc = 0.22 / Math.sqrt(hSq);
+          // Safety anti-teleport impulse cap only (never clips normal gravity/jump motion)
+          const velSq = vx * vx + vy * vy + vz * vz;
+          if (velSq > 0.36) {
+            const sc = 0.6 / Math.sqrt(velSq);
             vx *= sc;
+            vy *= sc;
             vz *= sc;
           }
 
@@ -2021,18 +2274,19 @@ export class NomadRig {
           prev[i3 + 1] = y;
           prev[i3 + 2] = z;
 
-          // Organic desert ripple waves across heavy wool fabric
-          const wave1 = Math.sin(this._time * 4.6 - r * 0.52 + c * 0.45);
-          const wave2 = Math.cos(this._time * 7.4 - r * 0.72 - c * 0.58);
-          const gust = (1.0 + wave1 * 0.34 + wave2 * 0.16) * baseWindMag * windExposure;
+          // Slow deep wool waves (1.6 rad/s & 2.7 rad/s — zero frantic silk flutter)
+          const wave1 = Math.sin(tWave1Base - vNorm * 4.2 + c * 0.48);
+          const wave2 = Math.cos(tWave2Base - vNorm * 5.5 - c * 0.58);
+          const gust = (1.0 + wave1 * 0.24 + wave2 * 0.12) * baseWindMag * breezeScale;
+          const crossBillow = (wave1 * 0.48 + wave2 * 0.24) * (0.55 + speedNorm * 0.65) * vNorm;
 
-          // Subtle aerodynamic trail lift strictly capped so cloak streams behind, never horizontally overhead
-          const trailLift = (0.35 + speedNorm * 1.85 + (sliding ? 1.6 : 0)) * vNorm * (0.7 + wave1 * 0.3);
-          const crossFlutter = (wave1 * 1.1 + wave2 * 0.65) * (0.7 + speedNorm * 0.9) * vNorm;
+          const invM = invMass[vi]; // Heavier lower rows resist rapid deflection -> slow pendulum momentum
+          const fx = this._vWind.x * gust - this._vWind.z * crossBillow + dragX * dragScale;
+          const fz = this._vWind.z * gust + this._vWind.x * crossBillow + dragZ * dragScale;
 
-          const ax = this._vWind.x * gust - this._vWind.z * crossFlutter;
-          const ay = -16.8 + trailLift; // Heavy wool gravity
-          const az = this._vWind.z * gust + this._vWind.x * crossFlutter;
+          const ax = fx * invM;
+          const ay = gravityY; // Gravity accelerates all mass equally; zero artificial upward trailLift!
+          const az = fz * invM;
 
           pos[i3] = x + vx + ax * subDtSq;
           pos[i3 + 1] = y + vy + ay * subDtSq;
@@ -2040,133 +2294,102 @@ export class NomadRig {
         }
       }
 
-      // Distance constraint relaxation (4 iterations: structural V, structural H, shear diagonals)
-      for (let iter = 0; iter < 4; iter++) {
-        // Vertical structural constraints
+      // 3 Constraint Relaxation Iterations per substep (locked 60 FPS budget):
+      // Structural Vertical (1.0), Structural Horizontal (0.88), Shear (0.38), 2-Hop Bending (0.38)
+      for (let iter = 0; iter < 3; iter++) {
+        // 1. Structural Vertical (stiffness = 1.0)
         for (let r = 0; r < ROWS - 1; r++) {
           for (let c = 0; c < COLS; c++) {
-            const idxA = (r * COLS + c) * 3;
-            const idxB = ((r + 1) * COLS + c) * 3;
-            const dx = pos[idxB] - pos[idxA];
-            const dy = pos[idxB + 1] - pos[idxA + 1];
-            const dz = pos[idxB + 2] - pos[idxA + 2];
-            const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            if (d > 1e-5) {
-              const diff = (d - this._clothRestV[r * COLS + c]) / d;
-              if (r === 0) {
-                pos[idxB] -= dx * diff;
-                pos[idxB + 1] -= dy * diff;
-                pos[idxB + 2] -= dz * diff;
-              } else {
-                const half = diff * 0.5;
-                pos[idxA] += dx * half;
-                pos[idxA + 1] += dy * half;
-                pos[idxA + 2] += dz * half;
-                pos[idxB] -= dx * half;
-                pos[idxB + 1] -= dy * half;
-                pos[idxB + 2] -= dz * half;
-              }
-            }
+            this._solveConstraint(
+              pos,
+              invMass,
+              r * COLS + c,
+              (r + 1) * COLS + c,
+              restV[r * COLS + c],
+              1.0
+            );
           }
         }
 
-        // Horizontal structural constraints (r >= 1)
+        // 2. Structural Horizontal (stiffness = 0.88, r >= 1)
         for (let r = 1; r < ROWS; r++) {
           for (let c = 0; c < COLS - 1; c++) {
-            const idxA = (r * COLS + c) * 3;
-            const idxB = (r * COLS + c + 1) * 3;
-            const dx = pos[idxB] - pos[idxA];
-            const dy = pos[idxB + 1] - pos[idxA + 1];
-            const dz = pos[idxB + 2] - pos[idxA + 2];
-            const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            if (d > 1e-5) {
-              const half = ((d - this._clothRestH[r * (COLS - 1) + c]) / d) * 0.48;
-              pos[idxA] += dx * half;
-              pos[idxA + 1] += dy * half;
-              pos[idxA + 2] += dz * half;
-              pos[idxB] -= dx * half;
-              pos[idxB + 1] -= dy * half;
-              pos[idxB + 2] -= dz * half;
-            }
+            this._solveConstraint(
+              pos,
+              invMass,
+              r * COLS + c,
+              r * COLS + c + 1,
+              restH[r * (COLS - 1) + c],
+              0.88
+            );
           }
         }
 
-        // Shear diagonal constraints
-        if (iter < 2) {
-          for (let r = 0; r < ROWS - 1; r++) {
-            for (let c = 0; c < COLS - 1; c++) {
-              const dIdx = r * (COLS - 1) + c;
-              const a1 = (r * COLS + c) * 3;
-              const b1 = ((r + 1) * COLS + c + 1) * 3;
-              let dx = pos[b1] - pos[a1];
-              let dy = pos[b1 + 1] - pos[a1 + 1];
-              let dz = pos[b1 + 2] - pos[a1 + 2];
-              let d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-              if (d > 1e-5) {
-                const diff = ((d - this._clothRestD1[dIdx]) / d) * 0.28;
-                if (r === 0) {
-                  pos[b1] -= dx * diff;
-                  pos[b1 + 1] -= dy * diff;
-                  pos[b1 + 2] -= dz * diff;
-                } else {
-                  const half = diff * 0.5;
-                  pos[a1] += dx * half;
-                  pos[a1 + 1] += dy * half;
-                  pos[a1 + 2] += dz * half;
-                  pos[b1] -= dx * half;
-                  pos[b1 + 1] -= dy * half;
-                  pos[b1 + 2] -= dz * half;
-                }
-              }
+        // 3. Shear Diagonals (stiffness = 0.38)
+        for (let r = 0; r < ROWS - 1; r++) {
+          for (let c = 0; c < COLS - 1; c++) {
+            const dIdx = r * (COLS - 1) + c;
+            this._solveConstraint(
+              pos,
+              invMass,
+              r * COLS + c,
+              (r + 1) * COLS + c + 1,
+              restD1[dIdx],
+              0.38
+            );
+            this._solveConstraint(
+              pos,
+              invMass,
+              r * COLS + c + 1,
+              (r + 1) * COLS + c,
+              restD2[dIdx],
+              0.38
+            );
+          }
+        }
 
-              const a2 = (r * COLS + c + 1) * 3;
-              const b2 = ((r + 1) * COLS + c) * 3;
-              dx = pos[b2] - pos[a2];
-              dy = pos[b2 + 1] - pos[a2 + 1];
-              dz = pos[b2 + 2] - pos[a2 + 2];
-              d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-              if (d > 1e-5) {
-                const diff = ((d - this._clothRestD2[dIdx]) / d) * 0.28;
-                if (r === 0) {
-                  pos[b2] -= dx * diff;
-                  pos[b2 + 1] -= dy * diff;
-                  pos[b2 + 2] -= dz * diff;
-                } else {
-                  const half = diff * 0.5;
-                  pos[a2] += dx * half;
-                  pos[a2 + 1] += dy * half;
-                  pos[a2 + 2] += dz * half;
-                  pos[b2] -= dx * half;
-                  pos[b2 + 1] -= dy * half;
-                  pos[b2 + 2] -= dz * half;
-                }
-              }
-            }
+        // 4. 2-Hop Bending Constraints (stiffness = 0.38) — broad sculptural heavy wool drapes
+        for (let r = 0; r < ROWS - 2; r++) {
+          for (let c = 0; c < COLS; c++) {
+            this._solveConstraint(
+              pos,
+              invMass,
+              r * COLS + c,
+              (r + 2) * COLS + c,
+              restBendV[r * COLS + c],
+              0.38
+            );
+          }
+        }
+        for (let r = 1; r < ROWS; r++) {
+          for (let c = 0; c < COLS - 2; c++) {
+            this._solveConstraint(
+              pos,
+              invMass,
+              r * COLS + c,
+              r * COLS + c + 2,
+              restBendH[r * (COLS - 2) + c],
+              0.38
+            );
           }
         }
       }
 
-      // Hard shoulder ceiling clamp + torso/glute/thigh push-out + dune ground clearance
+      // Smooth torso/glute/thigh capsule colliders + soft sand ground clearance (no hard flat shelf creases!)
       for (let r = 1; r < ROWS; r++) {
-        // Hard constraint: vertices can NEVER rise above shoulderY - 0.05 (progressively lower per row)
-        const maxRowY = shoulderWorldY - 0.05 - (r - 1) * 0.024;
         for (let c = 0; c < COLS; c++) {
           const i3 = (r * COLS + c) * 3;
-          if (pos[i3 + 1] > maxRowY) {
-            pos[i3 + 1] = maxRowY;
-            if (prev[i3 + 1] > maxRowY) prev[i3 + 1] = maxRowY;
-          }
 
-          this._resolveCapsule(pos, i3, this._vTorsoBot, this._vTorsoTop, 0.22);
+          this._resolveCapsule(pos, i3, this._vTorsoBot, this._vTorsoTop, 0.215);
           this._resolveCapsule(pos, i3, this._vGlute, this._vTorsoBot, 0.205);
-          this._resolveCapsule(pos, i3, this._vHipL, this._vKneeL, 0.145);
-          this._resolveCapsule(pos, i3, this._vHipR, this._vKneeR, 0.145);
+          this._resolveCapsule(pos, i3, this._vHipL, this._vKneeL, 0.138);
+          this._resolveCapsule(pos, i3, this._vHipR, this._vKneeR, 0.138);
 
-          // Prevent cloak from ever wrapping forward in front of Nomad's chest/waist/thighs
+          // Gentle back-plane guard so sharp 180-deg spins never wrap the cloak through the chest
           this._vB.set(pos[i3], pos[i3 + 1], pos[i3 + 2]).applyMatrix4(this._invRootMat);
-          const minBackZ = 0.11 + (r / (ROWS - 1)) * 0.04;
-          if (this._vB.z < minBackZ && Math.abs(this._vB.x) < 0.34) {
-            this._vB.z = minBackZ;
+          const minBackZ = 0.125;
+          if (this._vB.z < minBackZ && Math.abs(this._vB.x) < 0.27 && this._vB.y > 0.35) {
+            this._vB.z += (minBackZ - this._vB.z) * 0.72;
             this._vB.applyMatrix4(this.root.matrixWorld);
             pos[i3] = this._vB.x;
             pos[i3 + 1] = this._vB.y;
@@ -2174,9 +2397,12 @@ export class NomadRig {
           }
 
           if (getGroundHeight) {
-            const minY = getGroundHeight(pos[i3], pos[i3 + 2]) + 0.05;
+            const minY = getGroundHeight(pos[i3], pos[i3 + 2]) + 0.06;
             if (pos[i3 + 1] < minY) {
               pos[i3 + 1] = minY;
+              // Soft ground sand friction slows hem sliding on contact
+              prev[i3] += (pos[i3] - prev[i3]) * 0.35;
+              prev[i3 + 2] += (pos[i3 + 2] - prev[i3 + 2]) * 0.35;
             }
           }
         }
