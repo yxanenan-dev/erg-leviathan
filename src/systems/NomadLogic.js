@@ -1102,10 +1102,10 @@ export class NomadLogic {
     const fwdX = -Math.sin(this._yaw);
     const fwdZ = -Math.cos(this._yaw);
 
-    let lFwd = 0.07; // Subtle relaxed asymmetric idle stance (left foot slightly forward)
-    let rFwd = -0.05;
-    let lLat = -0.135;
-    let rLat = 0.135;
+    let lFwd = 0.045; // Upright tall Wayfarer stance (nearly straight legs, ~9-12 deg natural knee bend)
+    let rFwd = -0.035;
+    let lLat = -0.12;
+    let rLat = 0.12;
     let lLift = 0;
     let rLift = 0;
     let lExtraPitch = 0;
@@ -1144,14 +1144,14 @@ export class NomadLogic {
         stakeReachBack = t > 0.52 ? Math.sin(((t - 0.52) / 0.48) * Math.PI) : 0;
       }
 
-      targetPelvisDrop = kneelAmount * 0.34;
+      targetPelvisDrop = kneelAmount * 0.37;
       targetTorsoPitch = -kneelAmount * 0.36 - stakeDriveDown * 0.14;
       targetTorsoYaw = stakeReachBack * 0.32 - stakeDriveDown * 0.16;
 
-      lFwd = 0.28 * kneelAmount + 0.06 * (1 - kneelAmount);
-      rFwd = -0.32 * kneelAmount - 0.05 * (1 - kneelAmount);
-      lLat = -0.15;
-      rLat = 0.15;
+      lFwd = 0.28 * kneelAmount + 0.045 * (1 - kneelAmount);
+      rFwd = -0.32 * kneelAmount - 0.035 * (1 - kneelAmount);
+      lLat = -0.145;
+      rLat = 0.145;
     } else if (!this._grounded) {
       // Airborne expressive tuck
       const riseT = THREE.MathUtils.clamp(this._vel.y / 6.5, -1, 1);
@@ -1166,7 +1166,7 @@ export class NomadLogic {
       // Low crouched sideways dune-surfing stance!
       const sb = this._slideBlend;
       const side = this._slideSide;
-      targetPelvisDrop = 0.32 * sb;
+      targetPelvisDrop = 0.34 * sb;
       targetTorsoPitch = -0.22 * sb;
       targetTorsoYaw = side * 0.58 * sb;
       targetTorsoRoll = -side * 0.12 * sb;
@@ -1174,16 +1174,16 @@ export class NomadLogic {
 
       lFwd = 0.26 * sb;
       rFwd = -0.24 * sb;
-      lLat = -0.18;
-      rLat = 0.18;
+      lLat = -0.175;
+      rLat = 0.175;
     } else if (this._driftStepActive && planarSpeed > 0.25) {
-      // Low, stealthy arhythmic Drift-Step sand-shuffling gait
+      // Low, stealthy arhythmic Drift-Step sand-shuffling gait (intentional low knee bend)
       const phase = this._driftStrideBlend * Math.PI;
       const swing = Math.sin(phase);
       const glide = Math.cos(phase); // +1 -> -1
       const isLeftSwing = this._driftStepSide < 0;
 
-      targetPelvisDrop = 0.125;
+      targetPelvisDrop = 0.16;
       targetTorsoPitch = -0.18;
       pelvisSwayX = this._driftStepSide * 0.032 * Math.sin(phase);
       pelvisYaw = this._driftStepSide * 0.14 * glide;
@@ -1192,22 +1192,22 @@ export class NomadLogic {
       if (isLeftSwing) {
         lFwd = -glide * 0.26;
         lLift = swing * 0.055; // low gliding sand drag!
-        lLat = -0.15 - swing * 0.055;
+        lLat = -0.145 - swing * 0.055;
         rFwd = glide * 0.22;
         rLift = 0;
-        rLat = 0.14;
+        rLat = 0.135;
       } else {
         rFwd = -glide * 0.26;
         rLift = swing * 0.055;
-        rLat = 0.15 + swing * 0.055;
+        rLat = 0.145 + swing * 0.055;
         lFwd = glide * 0.22;
         lLift = 0;
-        lLat = -0.14;
+        lLat = -0.135;
       }
     } else if (planarSpeed > 0.25) {
-      // Measured Walk -> Athletic Sprint stride
-      const strideLen = THREE.MathUtils.lerp(0.32, 0.58, sprintNorm) * walkNorm;
-      const strideLift = THREE.MathUtils.lerp(0.11, 0.24, sprintNorm) * walkNorm;
+      // Tall upright Walk -> Athletic forward-leaning Sprint stride
+      const strideLen = THREE.MathUtils.lerp(0.3, 0.56, sprintNorm) * walkNorm;
+      const strideLift = THREE.MathUtils.lerp(0.095, 0.22, sprintNorm) * walkNorm;
 
       const sinL = Math.sin(this._gaitPhase);
       const cosL = Math.cos(this._gaitPhase);
@@ -1218,29 +1218,30 @@ export class NomadLogic {
       rFwd = sinR * strideLen;
       lLift = Math.max(0, cosL) * strideLift;
       rLift = Math.max(0, cosR) * strideLift;
-      lExtraPitch = cosL * 0.22 * walkNorm;
-      rExtraPitch = cosR * 0.22 * walkNorm;
+      lExtraPitch = cosL * 0.2 * walkNorm;
+      rExtraPitch = cosR * 0.2 * walkNorm;
 
-      pelvisBobY = Math.abs(Math.cos(this._gaitPhase)) * (0.028 + sprintNorm * 0.032) * walkNorm;
-      pelvisSwayX = -sinL * 0.028 * walkNorm;
-      pelvisYaw = sinL * (0.1 + sprintNorm * 0.08) * walkNorm;
+      pelvisBobY = Math.abs(Math.cos(this._gaitPhase)) * (0.022 + sprintNorm * 0.03) * walkNorm;
+      pelvisSwayX = -sinL * 0.024 * walkNorm;
+      pelvisYaw = sinL * (0.09 + sprintNorm * 0.08) * walkNorm;
 
-      targetPelvisDrop = sprintNorm * 0.075;
-      targetTorsoPitch = -(0.07 * walkNorm + 0.24 * sprintNorm);
-      targetTorsoYaw = -pelvisYaw * 1.35; // natural opposite spine counter-twist
-      targetTorsoRoll = THREE.MathUtils.clamp(-this._turnRate * 2.2, -0.22, 0.22);
+      // Zero squat during normal WALK; athletic slight drop only in full SPRINT
+      targetPelvisDrop = sprintNorm * 0.09;
+      targetTorsoPitch = -(0.045 * walkNorm + 0.22 * sprintNorm);
+      targetTorsoYaw = -pelvisYaw * 1.3;
+      targetTorsoRoll = THREE.MathUtils.clamp(-this._turnRate * 2.1, -0.22, 0.22);
     } else {
-      // Idle: relaxed asymmetric Wayfarer stance + subtle ScaleHooks crouch if drawn
-      targetPelvisDrop = this._hooksBlend * 0.085;
-      targetTorsoPitch = -this._hooksBlend * 0.14;
-      pelvisSwayX = 0.018 * (1.0 - this._hooksBlend); // relaxed weight shift onto right leg
-      pelvisYaw = -0.08 + this._hooksBlend * 0.12;
-      targetTorsoYaw = 0.06 - this._hooksBlend * 0.08;
+      // Idle: tall upright Wayfarer stance; crouch ONLY when ScaleHooks combat stance is active
+      targetPelvisDrop = this._hooksBlend * 0.135;
+      targetTorsoPitch = -this._hooksBlend * 0.16;
+      pelvisSwayX = 0.014 * (1.0 - this._hooksBlend);
+      pelvisYaw = -0.06 + this._hooksBlend * 0.12;
+      targetTorsoYaw = 0.05 - this._hooksBlend * 0.08;
       if (this._hooksBlend > 0.05) {
-        lFwd = 0.07 + 0.11 * this._hooksBlend;
-        rFwd = -0.05 - 0.11 * this._hooksBlend;
-        lLat = -0.145 - 0.035 * this._hooksBlend;
-        rLat = 0.145 + 0.035 * this._hooksBlend;
+        lFwd = 0.045 + 0.135 * this._hooksBlend;
+        rFwd = -0.035 - 0.135 * this._hooksBlend;
+        lLat = -0.125 - 0.055 * this._hooksBlend;
+        rLat = 0.125 + 0.055 * this._hooksBlend;
       }
     }
 
@@ -1261,12 +1262,13 @@ export class NomadLogic {
       this._vFootNormalR.copy(this._vUp);
     }
 
-    // Pelvis auto-drop on steep dune slopes so the lower-slope foot reaches comfortably without floating!
+    // Slope-aware pelvis drop ONLY when the downhill foot actually exceeds comfortable leg reach!
+    // Keeps flat & gentle-slope stances tall and upright while preventing downhill foot hover on steep dunes.
     let slopeFootDrop = 0;
     if (this._grounded) {
       const lowestFootDelta = Math.min(lGroundY - this._pos.y, rGroundY - this._pos.y);
-      if (lowestFootDelta < 0) {
-        slopeFootDrop = Math.min(0.32, -lowestFootDelta + 0.02);
+      if (lowestFootDelta < -0.015) {
+        slopeFootDrop = Math.min(0.26, -lowestFootDelta - 0.012);
       }
     }
 
