@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LeviathanState, FURROW_TRAIL_COUNT } from '../../core/GameState.js';
+import { LeviathanState, PLOW_TRAIL_COUNT } from '../../core/GameState.js';
 import {
   LeviathanStateMachine,
   SEGMENT_COUNT,
@@ -523,8 +523,8 @@ export class LeviathanSystem {
     this._tetherLeftMesh = null;
     this._tetherRightMesh = null;
 
-    // Layer 2: Dense Billowing Sunlit Golden Dust Plumes (120 billboards, 0 shadows, 0 GC)
-    this._maxSandSpray = 120;
+    // Layer 2: Dense Billowing Warm Golden-Amber Dust Plumes (104 billboards, 0 shadows, 0 GC)
+    this._maxSandSpray = 104;
     this._sandSprayMesh = null;
     this._sprayCursor = 0;
     this._sPos = new Float32Array(this._maxSandSpray * 3);
@@ -533,11 +533,11 @@ export class LeviathanSystem {
     this._sAge = new Float32Array(this._maxSandSpray);
     this._sLife = new Float32Array(this._maxSandSpray);
     this._sScale = new Float32Array(this._maxSandSpray);
-    this._sMode = new Uint8Array(this._maxSandSpray); // 0 billowing golden plume, 1 ground-hugging collapse, 2 250m tsunami plume
+    this._sMode = new Uint8Array(this._maxSandSpray); // 0 billowing ochre plume, 1 ground-hugging collapse, 2 250m tsunami plume
     this._sprayColorDirty = false;
 
-    // Layer 1: Ballistic Loose Sand Spray & Cascading Granular Sheets (360 instanced flecks/streaks, 0 shadows, 0 GC)
-    this._maxSandRibbons = 360;
+    // Layer 1: Ballistic Loose Sand Flecks & Cascading Granular Sheets (400 instanced, 0 shadows, 0 GC)
+    this._maxSandRibbons = 400;
     this._sandRibbonMesh = null;
     this._ribbonCursor = 0;
     this._rPos = new Float32Array(this._maxSandRibbons * 3);
@@ -549,10 +549,10 @@ export class LeviathanSystem {
     this._ribbonColorDirty = false;
     this._prySandTimer = 0;
 
-    // Furrow trail writer state (writes into GameState.furrowPoints with zero GC)
-    this._furrowCursor = 0;
-    this._lastFurrowX = Number.NaN;
-    this._lastFurrowZ = Number.NaN;
+    // 48-slot GPU plow trail writer state (writes into GameState.plowTrailPosRad with zero GC)
+    this._plowCursor = 0;
+    this._lastPlowX = Number.NaN;
+    this._lastPlowZ = Number.NaN;
 
     this._hadActiveSpray = true;
     this._hadActiveRibbon = true;
@@ -759,16 +759,20 @@ export class LeviathanSystem {
     if (this._sandSprayMesh) this._sandSprayMesh.visible = false;
     if (this._sandRibbonMesh) this._sandRibbonMesh.visible = false;
     this._riderRoll = 0;
-    this._riderSegPos = 6.28;
-    this._lastFurrowX = Number.NaN;
-    this._lastFurrowZ = Number.NaN;
+    this._riderSegPos = 6.22;
+    this._plowCursor = 0;
+    this._lastPlowX = Number.NaN;
+    this._lastPlowZ = Number.NaN;
     if (this._state) {
-      this._state.furrowActive = false;
-      if (this._state.furrowPoints) {
-        for (let i = 0; i < this._state.furrowPoints.length; i++) {
-          this._state.furrowPoints[i].set(0, 0, 0, 11.5);
+      this._state.plowTrailActive = false;
+      this._state.plowHead.set(0, 0, 9.6, 0);
+      this._state.plowDir.set(0, 1, 0, 0);
+      if (this._state.plowTrailPosRad) {
+        for (let i = 0; i < this._state.plowTrailPosRad.length; i++) {
+          this._state.plowTrailPosRad[i].set(0, 0, 10.0, 0);
         }
       }
+      this._state.furrowActive = false;
     }
     this._syncStateToGameState();
   }
@@ -1406,10 +1410,10 @@ export class LeviathanSystem {
       const cy = half + lb.oy * half;
       const lr = lb.r * half;
       const g = pCtx.createRadialGradient(cx, cy, 0.5, cx, cy, lr);
-      g.addColorStop(0.0, `rgba(218, 162, 92, ${lb.a0})`);
-      g.addColorStop(0.45, `rgba(196, 138, 72, ${lb.a1})`);
-      g.addColorStop(0.82, 'rgba(170, 114, 54, 0.06)');
-      g.addColorStop(1.0, 'rgba(158, 102, 46, 0.0)');
+      g.addColorStop(0.0, `rgba(214, 155, 84, ${lb.a0})`); // #d69b54
+      g.addColorStop(0.45, `rgba(185, 119, 53, ${lb.a1})`); // #b97735
+      g.addColorStop(0.82, 'rgba(138, 82, 34, 0.08)');
+      g.addColorStop(1.0, 'rgba(110, 65, 29, 0.0)'); // #6e411d
       pCtx.fillStyle = g;
       pCtx.beginPath();
       pCtx.arc(cx, cy, lr, 0, Math.PI * 2);
@@ -1424,7 +1428,7 @@ export class LeviathanSystem {
     const sprayMat = new THREE.MeshBasicMaterial({
       map: sprayTex,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.84,
       depthWrite: false,
       alphaTest: 0.015,
     });
@@ -1436,7 +1440,7 @@ export class LeviathanSystem {
     this._sandSprayMesh.castShadow = false;
     this._sandSprayMesh.receiveShadow = false;
     this._sandSprayMesh.renderOrder = 4;
-    this._cScratch.setRGB(0.95, 0.78, 0.52);
+    this._cScratch.setRGB(0.84, 0.61, 0.33);
     for (let i = 0; i < this._maxSandSpray; i++) {
       this._sandSprayMesh.setColorAt(i, this._cScratch);
     }
@@ -1447,7 +1451,7 @@ export class LeviathanSystem {
     this._sMode.fill(0);
     this._root.add(this._sandSprayMesh);
 
-    // 2. Layer 1: Ballistic loose granular sand flecks & cascading sand sheets (360 instanced, powdery grain texture!)
+    // 2. Layer 1: Ballistic loose granular sand flecks & cascading sand sheets (400 instanced, powdery grain texture!)
     const rW = 32;
     const rH = 64;
     const ribCanvas = document.createElement('canvas');
@@ -1477,11 +1481,11 @@ export class LeviathanSystem {
         }
         const idx = (y * rW + x) * 4;
         const vNorm = y / (rH - 1);
-        const warm = 0.72 + grainTone * 0.28 - vNorm * 0.16;
-        rData[idx] = Math.min(234, Math.max(138, Math.round(228 * warm)));
-        rData[idx + 1] = Math.min(184, Math.max(96, Math.round(172 * warm)));
-        rData[idx + 2] = Math.min(118, Math.max(52, Math.round(102 * warm)));
-        rData[idx + 3] = Math.round(Math.min(1, alpha) * 218);
+        const warm = 0.68 + grainTone * 0.3 - vNorm * 0.16;
+        rData[idx] = Math.min(214, Math.max(110, Math.round(214 * warm)));
+        rData[idx + 1] = Math.min(155, Math.max(65, Math.round(155 * warm)));
+        rData[idx + 2] = Math.min(84, Math.max(29, Math.round(84 * warm)));
+        rData[idx + 3] = Math.round(Math.min(1, alpha) * 224);
       }
     }
     rCtx.putImageData(rImg, 0, 0);
@@ -1494,7 +1498,7 @@ export class LeviathanSystem {
     const ribbonMat = new THREE.MeshBasicMaterial({
       map: ribbonTex,
       transparent: true,
-      opacity: 0.76,
+      opacity: 0.78,
       depthWrite: false,
       alphaTest: 0.02,
       side: THREE.DoubleSide,
@@ -1507,7 +1511,7 @@ export class LeviathanSystem {
     this._sandRibbonMesh.castShadow = false;
     this._sandRibbonMesh.receiveShadow = false;
     this._sandRibbonMesh.renderOrder = 5;
-    this._cScratch.setRGB(0.95, 0.78, 0.50);
+    this._cScratch.setRGB(0.84, 0.61, 0.33);
     for (let i = 0; i < this._maxSandRibbons; i++) {
       this._sandRibbonMesh.setColorAt(i, this._cScratch);
     }
@@ -1558,24 +1562,24 @@ export class LeviathanSystem {
 
     if (this._sandSprayMesh) {
       if (mode === 1) {
-        // Ground-hugging golden-ochre collapse dust matching SandFloor dunes cleanly
-        this._cScratch.setRGB(0.84, 0.59, 0.32);
+        // Ground-hugging warm amber/sienna collapse dust matching SandFloor dunes cleanly
+        this._cScratch.setRGB(0.73, 0.47, 0.21);
       } else if (mode === 2) {
-        // Towering 250m approaching sand-tsunami plume: sunlit amber crest alternating with shadowed ochre core
+        // Towering 250m approaching sand-tsunami plume: sunlit golden-ochre alternating with deep shadow sienna
         if ((idx & 1) === 0) {
-          this._cScratch.setRGB(1.04, 0.80, 0.45);
+          this._cScratch.setRGB(0.88, 0.64, 0.35);
         } else {
-          this._cScratch.setRGB(0.76, 0.51, 0.24);
+          this._cScratch.setRGB(0.56, 0.34, 0.15);
         }
       } else {
-        // Rich layered golden-ochre / amber desert dust (never white/pale!)
+        // Strictly warm desert palette: #d69b54 sunlit golden-ochre, #b97735 warm amber, #6e411d shadow sienna
         const pick = idx % 3;
         if (pick === 0) {
-          this._cScratch.setRGB(0.98, 0.76, 0.44);
+          this._cScratch.setRGB(0.88, 0.64, 0.35);
         } else if (pick === 1) {
-          this._cScratch.setRGB(0.86, 0.62, 0.34);
+          this._cScratch.setRGB(0.76, 0.49, 0.22);
         } else {
-          this._cScratch.setRGB(0.76, 0.52, 0.26);
+          this._cScratch.setRGB(0.58, 0.35, 0.16);
         }
       }
       this._sandSprayMesh.setColorAt(idx, this._cScratch);
@@ -1653,11 +1657,11 @@ export class LeviathanSystem {
     if (this._sandRibbonMesh) {
       const pick = idx % 3;
       if (pick === 0) {
-        this._cScratch.setRGB(1.0, 0.80, 0.46); // sunlit gold sand flecks
+        this._cScratch.setRGB(0.88, 0.64, 0.35); // sunlit golden-ochre #d69b54
       } else if (pick === 1) {
-        this._cScratch.setRGB(0.88, 0.64, 0.34); // warm ochre sand sheet
+        this._cScratch.setRGB(0.76, 0.49, 0.22); // warm dune amber #b97735
       } else {
-        this._cScratch.setRGB(0.74, 0.50, 0.24); // shadowed amber sand grit
+        this._cScratch.setRGB(0.56, 0.34, 0.15); // deep shadow sienna #6e411d
       }
       this._sandRibbonMesh.setColorAt(idx, this._cScratch);
       this._ribbonColorDirty = true;
@@ -1958,8 +1962,8 @@ export class LeviathanSystem {
             if (absCarve > 0.02) {
               const sideSign = carveSigned >= 0 ? 1 : -1; // +1 = Left outer flank (D turn), -1 = Right outer flank (A turn)
               const baseTheta = 0.25;
-              const outerTarget = 0.66; // ~38 deg down outer flank
-              const innerTarget = 0.42; // ~24 deg upper-outer flank
+              const outerTarget = 0.78; // ~45 deg upper-outer dorsal plate latch
+              const innerTarget = 0.54; // ~31 deg upper-outer dorsal plate latch
               const leftTheta =
                 sideSign > 0
                   ? baseTheta + (outerTarget - baseTheta) * absCarve
@@ -1968,7 +1972,7 @@ export class LeviathanSystem {
                 sideSign < 0
                   ? -baseTheta + (-outerTarget + baseTheta) * absCarve
                   : -baseTheta + (innerTarget + baseTheta) * absCarve;
-              const rimR = r * (1.135 + absCarve * 0.028);
+              const rimR = r * (1.135 + absCarve * 0.048);
               const zOff = -0.35 * (r / HEAD_RADIUS);
 
               this._vB
@@ -1991,17 +1995,18 @@ export class LeviathanSystem {
       }
     }
 
-    // === TRUE LONG-TETHER SIDE-FLANK SUSPENSION ATTACHMENT TRANSFORM (ZERO FLOATING) ===
-    // Computed after all 54 segment transforms are populated so continuous fractional axial payout
-    // (~4m normal -> ~6.5m straight [Q] -> ~11-13.5m [Q]+A/D R-Turn) stays strictly flush on 1.11R!
+    // === EXTREME SIDE-FLANK SUSPENSION ATTACHMENT TRANSFORM (ZERO FLOATING, ZERO 12° CLAMP!) ===
+    // Normal cruising: ~3.8m cables at 0° dorsal crest (seg 6.22).
+    // Holding [Q] + [A]/[D]: pays out cables to 10.5-14.0m (seg 8.77), slides rider ALL THE WAY down
+    // to ±79° (±72°-±85° vertical side wall, strictly on exact 1.11R surface) and leans ~86° horizontally!
+    // Holding [Q] alone: swings aggressively out to ±65° (absCarve = 0.82) on active/last turn flank!
     const carveSigned = st === LeviathanState.RIDING ? this._sim.carveSigned : 0;
     const absCarve = Math.abs(carveSigned);
-    const straightLean = st === LeviathanState.RIDING ? this._sim.straightLeanFactor : 0;
 
-    // Continuous axial cable pay-out along segments 6.28 -> 8.10 (10-14m taut cables in R-Turn!)
-    this._riderSegPos = 6.28 + straightLean * 0.68 + absCarve * 1.82;
-    // Slide rider far down the steep vertical armor wall (55-72 deg -> 64 deg target, strictly on 1.11R!)
-    const saddleAngle = THREE.MathUtils.clamp(carveSigned * 1.117, -1.24, 1.24);
+    // Dynamic cable extension: 6.22 (~3.8m) -> 8.77 (~12.2-13.6m diagonal taut cables during [Q] R-Turn!)
+    this._riderSegPos = 6.22 + absCarve * 2.55;
+    // Full vertical side-wall flank swing: ±79.1° target on [Q]+A/D (±64.8° on [Q] alone), clamped at ±85°
+    const saddleAngle = THREE.MathUtils.clamp(carveSigned * 1.38, -1.483, 1.483);
     this._riderRoll = saddleAngle;
 
     this.sampleDorsalSurface(this._riderSegPos, saddleAngle, this._riderPos, this._vUp);
@@ -2026,9 +2031,9 @@ export class LeviathanSystem {
     this._mBasis.makeBasis(this._vRight, this._vUp, this._vC);
     this._riderQuat.setFromRotationMatrix(this._mBasis);
 
-    // Extra outward lateral suspension tilt (~15 deg beyond 64 deg surface normal => ~79 deg total,
-    // nearly horizontal out over the rushing desert while boots stay braced flush against the armor wall!)
-    const extraOutwardTilt = -carveSigned * 0.26;
+    // Full horizontal body suspension tilt (~7° beyond 79° surface normal => ~86° total outward lean,
+    // suspended almost parallel to the desert floor against the 11-14m taut cables!)
+    const extraOutwardTilt = -carveSigned * 0.12;
     if (Math.abs(extraOutwardTilt) > 0.0005) {
       this._qRiderRoll.setFromAxisAngle(this._vC, extraOutwardTilt);
       this._riderQuat.premultiply(this._qRiderRoll);
@@ -2115,52 +2120,96 @@ export class LeviathanSystem {
   }
 
   /**
-   * Updates the 16-slot fading sand furrow ring buffer inside GameState
-   * and sets `state.furrowActive` so SandFloor skips the furrow loop completely when idle.
+   * Updates the 48-slot GPU sand-plowing trail buffer (`GameState.plowTrailPosRad`),
+   * live bow-wall (`GameState.plowHead`), and heading/dive vector (`GameState.plowDir`)
+   * so SandFloor's GPU vertex shader physically carves deep -3.2m..-4.4m trenches and
+   * heaves +4.2m..+6.4m 3D sand berms & bow-walls in real time (zero coupling, zero GC).
    * @param {number} dt
    */
   _updateFurrowTrail(dt) {
-    const trail = this._state.furrowPoints;
+    const trail = this._state.plowTrailPosRad;
     if (!trail) return;
 
-    const fadeStep = dt * 0.07;
+    // Gradually slump and fill carved trenches back in over ~14.5 seconds
+    const fadeStep = dt / 14.5;
     let anyActive = false;
-    for (let i = 0; i < FURROW_TRAIL_COUNT; i++) {
-      const fp = trail[i];
-      if (fp.z > 0) {
-        fp.z = Math.max(0, fp.z - fadeStep);
-        if (fp.z > 0.01) anyActive = true;
+    for (let i = 0; i < PLOW_TRAIL_COUNT; i++) {
+      const tp = trail[i];
+      if (tp.w > 0) {
+        tp.w = Math.max(0, tp.w - fadeStep);
+        if (tp.w > 0.01) anyActive = true;
       }
     }
 
     const st = this._sim.state;
-    const isSubmergedOrAirborne =
+    const isAirborne =
+      st === LeviathanState.RIDING && this._sim.airborneFactor > 0.35;
+    const isDiving =
       st === LeviathanState.RIDING &&
-      (this._sim.diveDepth > 0.3 || this._sim.airborneFactor > 0.3);
+      (this._sim.divePhase === 'DIVING' || this._sim.diveDepth > 0.2);
     const isPlowing =
-      !isSubmergedOrAirborne &&
+      !isAirborne &&
       (st === LeviathanState.CRUISING ||
         st === LeviathanState.MOUNTING ||
         st === LeviathanState.RIDING ||
+        st === LeviathanState.BREACHING ||
+        st === LeviathanState.DISMOUNTING ||
         st === LeviathanState.APPROACHING);
 
-    if (isPlowing) {
-      const srcX = st === LeviathanState.APPROACHING ? this._sim.wakeX : this._sim.nodes[2].x;
-      const srcZ = st === LeviathanState.APPROACHING ? this._sim.wakeZ : this._sim.nodes[2].z;
-      const rad = st === LeviathanState.APPROACHING ? 15.0 : 12.0;
+    const dirX = Math.sin(this._sim.headYaw);
+    const dirZ = Math.cos(this._sim.headYaw);
+    const speedNorm = Math.min(1.5, this._sim.speed / 26.0);
 
-      const dx = srcX - this._lastFurrowX;
-      const dz = srcZ - this._lastFurrowZ;
-      if (Number.isNaN(this._lastFurrowX) || dx * dx + dz * dz >= 100.0) {
-        this._lastFurrowX = srcX;
-        this._lastFurrowZ = srcZ;
-        const slot = trail[this._furrowCursor];
-        this._furrowCursor = (this._furrowCursor + 1) % FURROW_TRAIL_COUNT;
-        slot.set(srcX, srcZ, 1.0, rad);
+    if (isPlowing) {
+      let srcX = 0;
+      let srcZ = 0;
+      let rad = 9.8;
+      let bowIntensity = 1.0;
+
+      if (st === LeviathanState.APPROACHING) {
+        srcX = this._sim.wakeX;
+        srcZ = this._sim.wakeZ;
+        rad = 13.5;
+        bowIntensity = 0.0; // Approaching tsunami wave handled directly by uWakeTsunami
+      } else {
+        // Pick active sand-crossing segment (shifts back along the diving arch during SPACE dives!)
+        const activeIdx = isDiving
+          ? Math.min(12, 2 + Math.round(this._sim.diveDepth * 8))
+          : st === LeviathanState.DISMOUNTING
+          ? 4
+          : 2;
+        const seg = this._sim.nodes[activeIdx] || this._sim.nodes[0];
+        srcX = seg.x;
+        srcZ = seg.z;
+        rad = Math.max(8.5, seg.radius * 1.04);
+        bowIntensity =
+          st === LeviathanState.RIDING
+            ? 1.05 + this._sim.carveFactor * 0.42
+            : st === LeviathanState.DISMOUNTING
+            ? 0.85
+            : 0.95;
+      }
+
+      const dx = srcX - this._lastPlowX;
+      const dz = srcZ - this._lastPlowZ;
+      // Record dense trail samples every ~7.5m for continuous sculpted canyon trenches & side berms
+      if (Number.isNaN(this._lastPlowX) || dx * dx + dz * dz >= 56.25) {
+        this._lastPlowX = srcX;
+        this._lastPlowZ = srcZ;
+        const slot = trail[this._plowCursor];
+        this._plowCursor = (this._plowCursor + 1) % PLOW_TRAIL_COUNT;
+        slot.set(srcX, srcZ, rad, 1.0);
         anyActive = true;
       }
+
+      this._state.plowHead.set(srcX, srcZ, rad, bowIntensity);
+      this._state.plowDir.set(dirX, dirZ, speedNorm, isDiving ? Math.max(0.45, this._sim.diveDepth) : 0.0);
+    } else {
+      this._state.plowHead.w = Math.max(0, this._state.plowHead.w - dt * 3.5);
+      this._state.plowDir.set(dirX, dirZ, speedNorm, 0.0);
     }
 
+    this._state.plowTrailActive = anyActive;
     this._state.furrowActive = anyActive;
   }
 

@@ -24,6 +24,7 @@ export const AppMode = Object.freeze({
 });
 
 export const FURROW_TRAIL_COUNT = 16;
+export const PLOW_TRAIL_COUNT = 48;
 export const LEVIATHAN_SEGMENT_COUNT = 54;
 
 /**
@@ -76,7 +77,7 @@ export class GameState {
     this.nomadHandRight = new THREE.Vector3(0, 1.3, 0);
     this.driftStepActive = false;
     this.seismicSignature = 0; // 0..1 ground vibration signature (flattens during Drift-Step)
-    this.apexStanceFactor = 0; // 0..1 Power-Carve / cable-lean display intensity while riding
+    this.apexStanceFactor = 0; // 0..1 Power-Carve R-Turn flank suspension intensity while riding
 
     // Leviathan shared state
     /** @type {string} */
@@ -94,20 +95,32 @@ export class GameState {
     this.leviathanDiveDepth = 0; // 0 surface -> 1 deeply submerged during active dive
     this.leviathanAirborneFactor = 0; // 0 surface -> 1 peak airborne porpoise breach
     this.leviathanBreachBoost = 0; // 0..1 temporary speed burst after re-entry slam
-    this.leviathanRiderRoll = 0; // current dorsal lateral saddle angle in radians
-    this.leviathanRiderSegPos = 6.1; // continuous axial spine index for dynamic tether payout
-    this.leviathanCarveFactor = 0; // 0..1 active Power-Carve R-turn intensity
+    this.leviathanRiderRoll = 0; // current dorsal/flank saddle angle in radians (up to ±85°)
+    this.leviathanRiderSegPos = 6.22; // continuous axial spine index for dynamic 3.8m -> 14m tether payout
+    this.leviathanCarveFactor = 0; // 0..1 active Power-Carve R-Turn flank suspension intensity
     this.leviathanCarveSigned = 0; // -1..+1 signed Power-Carve (+ = right turn / left outer flank)
-    this.leviathanStraightLean = 0; // 0..1 straight-line [Q] taut cable lean-back blend
+    this.leviathanStraightLean = 0; // kept for telemetry compatibility (0 when side-flank swing active)
 
-    // Subterranean wake bulge descriptor (consumed by SandFloor without coupling)
+    // Subterranean wake tsunami descriptor (consumed by SandFloor GPU vertex shader without coupling)
     this.wakeActive = false;
     this.wakePosition = new THREE.Vector3(0, 0, 0);
-    this.wakeRadius = 32;
+    this.wakeRadius = 34;
     this.wakeAmplitude = 0;
 
-    // Pre-allocated furrow trail ring buffer: vec4(worldX, worldZ, fadeStrength 0..1, radius)
-    // Populated by LeviathanSystem and consumed as shader uniform by SandFloor (zero coupling, zero GC)
+    // Pre-allocated 48-slot GPU sand-plowing trail buffer: vec4(worldX, worldZ, bodyRadius, strength 0..1)
+    // Populated by LeviathanSystem and consumed directly by SandFloor's GPU vertex/fragment shader (0 GC!)
+    this.plowTrailActive = false;
+    /** @type {THREE.Vector4[]} */
+    this.plowTrailPosRad = Array.from(
+      { length: PLOW_TRAIL_COUNT },
+      () => new THREE.Vector4(0, 0, 10.0, 0)
+    );
+    // Live plowing bow-wall descriptor: vec4(bowWorldX, bowWorldZ, bodyRadius, plowIntensity 0..1.5)
+    this.plowHead = new THREE.Vector4(0, 0, 9.6, 0);
+    // Live plowing heading & dive descriptor: vec4(dirX, dirZ, speedNorm, isDiving 0..1)
+    this.plowDir = new THREE.Vector4(0, 1, 0, 0);
+
+    // Legacy furrow trail alias kept zero-allocated for backward compatibility
     this.furrowActive = false;
     /** @type {THREE.Vector4[]} */
     this.furrowPoints = Array.from(

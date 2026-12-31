@@ -193,10 +193,10 @@ export function solveSpineChain(
   const count = nodes.length;
   if (count === 0) return;
 
-  // STABILIZED COLOSSUS ROLL (4°-7° max): keep the 19.5m-wide armored torso nearly upright
-  // so its towering curved side flank acts as a giant vertical wall during long-tether R-turn suspension!
-  const rollGain = 0.14 + carveFactor * 0.04;
-  const maxRoll = 0.078 + carveFactor * 0.042; // 4.5° normal -> 6.9° max R-turn (strictly inside 4°-7°!)
+  // LOCK LEVIATHAN ROLL STRICTLY UPRIGHT (<= 5 deg max!):
+  // Keeps the massive 19.5m armored side flank steep & vertical while the rider swings 75-86 deg horizontally off it!
+  const rollGain = 0.11 + carveFactor * 0.02;
+  const maxRoll = 0.068 + carveFactor * 0.014; // 3.9° normal -> 4.7° max R-turn (strictly <= 5°!)
   const targetHeadRoll = Math.max(-maxRoll, Math.min(maxRoll, -headYawRate * rollGain));
   const rollBlend = 1 - Math.exp(-(7.5 + carveFactor * 3.5) * dt);
   nodes[0].roll += (targetHeadRoll - nodes[0].roll) * rollBlend;
@@ -217,7 +217,7 @@ export function solveSpineChain(
     headRelY < nodes[0].radius * 1.08 && headRelY > -nodes[0].radius * 1.5 ? 1 : 0;
 
   const waveSpeed = 3.2 + speed * 0.14;
-  const waveAmp = isSurfaceMode ? 0.036 + carveFactor * 0.03 : isInitialBreach ? 0.015 : 0.01;
+  const waveAmp = isSurfaceMode ? 0.036 + carveFactor * 0.035 : isInitialBreach ? 0.015 : 0.01;
   const rollPropagate = 1 - Math.exp(-(10.5 + carveFactor * 3.5) * dt);
   const hasObstacles = Boolean(obstacles && obstacles.length > 0);
   const undulateSpeed = 2.4 + speed * 0.068;
@@ -250,8 +250,8 @@ export function solveSpineChain(
     const slither = Math.sin(elapsedTime * waveSpeed - i * 0.34) * waveAmp * uBody;
     const whipCurve =
       isSurfaceMode && carveFactor > 0.02
-        ? (Math.sin(uBody * Math.PI * 2.1 - elapsedTime * 5.2) * 0.052 +
-            whipSign * Math.sin(uBody * Math.PI) * 0.044) *
+        ? (Math.sin(uBody * Math.PI * 2.2 - elapsedTime * 5.8) * 0.064 +
+            whipSign * Math.sin(uBody * Math.PI) * 0.056) *
           carveFactor
         : 0;
     const lateralOffset = (slither + whipCurve) * spacing;
@@ -283,7 +283,7 @@ export function solveSpineChain(
     const cruiseRelY = -curr.radius * 0.12;
 
     if (isRidingPorpoise) {
-      // Unbroken C2-smooth parabolic arch along anterior rings during eruption AND re-entry recovery
+      // Unbroken C2-smooth parabolic arch along anterior 18 rings during eruption AND re-entry recovery
       // so segments 1-16 never sag beneath a flat patch of sand behind the emerging head.
       if (i <= anteriorSpan) {
         const uAnt = i / anteriorSpan;
@@ -291,16 +291,16 @@ export function solveSpineChain(
         const bridgeRelY = headRelY * arch + cruiseRelY * (1 - arch);
         const bridgeY = sandY + bridgeRelY;
         if (breachSettleBlend < 0.34) {
-          if (ny < bridgeY - 0.12) {
-            const liftRate = 8.8 + arch * 6.6;
+          if (ny < bridgeY - 0.1) {
+            const liftRate = 11.2 + arch * 7.8;
             ny += (bridgeY - ny) * (1 - Math.exp(-liftRate * dt));
           }
-          const minAscentY = sandY + Math.min(headRelY, cruiseRelY) - 1.25;
+          const minAscentY = sandY + Math.min(headRelY, cruiseRelY) - 1.15;
           if (ny < minAscentY) ny = minAscentY;
         } else {
-          const recRate = 4.8 + breachSettleBlend * 4.8 + arch * 1.9;
+          const recRate = 5.4 + breachSettleBlend * 5.2 + arch * 2.2;
           ny += (bridgeY - ny) * (1 - Math.exp(-recRate * dt));
-          const minRecY = sandY + Math.min(headRelY, cruiseRelY) - 1.3;
+          const minRecY = sandY + Math.min(headRelY, cruiseRelY) - 1.15;
           if (ny < minRecY) ny = minRecY;
         }
       } else {
@@ -321,15 +321,15 @@ export function solveSpineChain(
           : 0;
 
       if (isRidingSubmerge && i <= anteriorSpan) {
-        // Unbroken C2-smooth parabolic diving arch along anterior rings (zero mid-body trough sag or head gap!)
+        // Unbroken C2-smooth parabolic diving arch along anterior 18 rings (zero mid-body trough sag or head gap!)
         const uAnt = i / anteriorSpan;
-        const arch = Math.pow(0.5 * (1 + Math.cos(uAnt * Math.PI)), 0.86);
+        const arch = Math.pow(0.5 * (1 + Math.cos(uAnt * Math.PI)), 0.84);
         const targetRelY = headRelY * arch + cruiseRelY * (1 - arch);
         const targetY = sandY + targetRelY;
-        const pullRate = 7.4 + arch * 3.2;
+        const pullRate = 9.0 + arch * 4.2;
         ny += (targetY - ny) * (1 - Math.exp(-pullRate * dt));
 
-        const minDiveY = sandY + Math.min(targetRelY, cruiseRelY) - 0.72;
+        const minDiveY = sandY + Math.min(targetRelY, cruiseRelY) - 0.65;
         if (ny < minDiveY) ny = minDiveY;
       } else if (state === LeviathanState.RIDING && !isRidingSubmerge && i <= anteriorSpan) {
         // Smooth post-dive / cruising anterior wave continuity so emerging head never detaches from segs 1-16
@@ -339,7 +339,7 @@ export function solveSpineChain(
           (headRelY < cruiseRelY - 0.3 ? headRelY * arch + cruiseRelY * (1 - arch) : cruiseRelY) +
           rhythm;
         const targetY = sandY + targetRelY;
-        const pullRate = 5.4 + arch * 2.0;
+        const pullRate = 6.2 + arch * 2.4;
         ny += (targetY - ny) * (1 - Math.exp(-pullRate * dt));
 
         const minSurfaceY = sandY - curr.radius * 0.54;
@@ -524,7 +524,8 @@ export class LeviathanStateMachine {
     this.pryRight = 0;
     this.carveFactor = 0; // 0..1 active Power-Carve R-turn intensity
     this.carveSigned = 0; // -1..+1 signed Power-Carve (+ = right turn / left outer flank)
-    this.straightLeanFactor = 0; // 0..1 straight-line [Q] taut cable lean-back blend
+    this.straightLeanFactor = 0; // 0 (replaced by aggressive ±65° side-flank swing on [Q])
+    this.lastTurnSign = 1; // remembers last steering side (+1 right / -1 left) so [Q] alone always swings out!
     this._carveActivePrev = false;
 
     // Active Riding Dune-Dive & Porpoise Breach state
@@ -585,6 +586,7 @@ export class LeviathanStateMachine {
     this.carveFactor = 0;
     this.carveSigned = 0;
     this.straightLeanFactor = 0;
+    this.lastTurnSign = 1;
     this._carveActivePrev = false;
     this.divePhase = 'NONE';
     this.diveCharge = 0;
@@ -1127,44 +1129,51 @@ export class LeviathanStateMachine {
       const diveTapped = Boolean(inputs.diveTapped);
       const powerCarveHeld = Boolean(inputs.powerCarve);
 
-      const steerResp = powerCarveHeld ? 10.5 : 5.8;
+      const steerResp = powerCarveHeld ? 12.0 : 5.8;
       this.turnInput += (rawSteer - this.turnInput) * (1 - Math.exp(-steerResp * dt));
 
-      // Explosive Long-Tether Flank Suspension "R-Turn" ([Q] + [A]/[D]) & Straight-Q Lean-Back:
+      // REAL EXTREME SIDE-FLANK SUSPENSION & WHIPPING "R-TURN" ([Q] + [A]/[D]):
+      // - [Q] + [A]/[D]: full 1.0 swing -> ±78°-85° vertical flank wall + 10.5-14m taut cables + 2.6x whip yaw!
+      // - [Q] alone: swings aggressively out to active/last turn flank (0.82 -> ±65° flank, NEVER stiff upright!)
       const diveSuppress = Math.max(0, 1 - this.diveDepth * 3.5);
       const absSteer = Math.abs(rawSteer);
-      const speedReady = Math.max(0, Math.min(1, (this.speed - 14.0) / 14.0));
+      if (absSteer > 0.08) {
+        this.lastTurnSign = Math.sign(rawSteer);
+      }
+      const speedReady = Math.max(0, Math.min(1, (this.speed - 12.0) / 12.0));
       let targetCarve = 0;
-      if (absSteer > 0.08 && diveSuppress > 0.05) {
+      let targetSigned = 0;
+      if (diveSuppress > 0.05) {
         if (powerCarveHeld) {
-          targetCarve = Math.min(1, absSteer) * diveSuppress;
-        } else {
-          // Subtle organic flank shift on normal turns; full 10-14m suspension fires on [Q]+A/D
-          targetCarve = Math.min(1, absSteer) * 0.28 * speedReady * diveSuppress;
+          if (absSteer > 0.08) {
+            targetCarve = 1.0 * diveSuppress;
+            targetSigned = Math.sign(rawSteer) * targetCarve;
+          } else {
+            // Default to swinging aggressively out to ±65° on last turn flank whenever [Q] is held!
+            targetCarve = 0.82 * diveSuppress;
+            targetSigned = this.lastTurnSign * targetCarve;
+          }
+        } else if (absSteer > 0.08) {
+          // Subtle organic flank shift on normal cruising turns; cables stay compact ~3.8m
+          targetCarve = Math.min(1, absSteer) * 0.14 * speedReady * diveSuppress;
+          targetSigned = Math.sign(rawSteer) * targetCarve;
         }
       }
-      const carveRate = targetCarve > this.carveFactor ? 8.8 : 5.8;
+      const carveRate = targetCarve > this.carveFactor ? 10.5 : 6.4;
       this.carveFactor += (targetCarve - this.carveFactor) * (1 - Math.exp(-carveRate * dt));
 
-      const targetSigned =
-        absSteer > 0.08 ? Math.sign(rawSteer) * targetCarve : 0;
-      const signedRate = Math.abs(targetSigned) > Math.abs(this.carveSigned) ? 8.4 : 5.6;
+      const signedRate = Math.abs(targetSigned) > Math.abs(this.carveSigned) ? 10.2 : 6.2;
       this.carveSigned += (targetSigned - this.carveSigned) * (1 - Math.exp(-signedRate * dt));
+      this.straightLeanFactor = 0;
 
-      // Straight-line [Q] taut cable lean-back (~6-7m cable payout) when holding Q with no A/D
-      const targetStraightLean = powerCarveHeld && absSteer <= 0.08 ? diveSuppress : 0;
-      const leanRate = targetStraightLean > this.straightLeanFactor ? 7.2 : 5.8;
-      this.straightLeanFactor +=
-        (targetStraightLean - this.straightLeanFactor) * (1 - Math.exp(-leanRate * dt));
-
-      const hardPowerCarveNow = powerCarveHeld && absSteer > 0.25 && diveSuppress > 0.5;
+      const hardPowerCarveNow = powerCarveHeld && absSteer > 0.15 && diveSuppress > 0.45;
       if (hardPowerCarveNow && !this._carveActivePrev) {
-        // Immediate whip-turn angular yaw impulse for razor-sharp explosive R-Turn entry!
+        // Immediate explosive whip-turn angular yaw impulse for razor-sharp R-Turn entry!
         const impulseDir = -Math.sign(rawSteer);
-        this.headYawRate += impulseDir * 0.42;
+        this.headYawRate += impulseDir * 0.56;
         this.onEvent('leviathan:powerCarve', {
           direction: Math.sign(rawSteer),
-          intensity: 0.78 + speedReady * 0.22,
+          intensity: 0.85 + speedReady * 0.15,
         });
       }
       this._carveActivePrev = hardPowerCarveNow;
@@ -1238,7 +1247,7 @@ export class LeviathanStateMachine {
       }
 
       // Speed control: S slows to 11 m/s, neutral glides at 24 m/s, W pushes to 30 m/s,
-      // W+Shift surges to 36 m/s, Q+A/D Power-Carve holds explosive 38 m/s R-turn speed, Post-Breach surges to 51 m/s!
+      // W+Shift surges to 36 m/s, Q+A/D Power-Carve holds explosive 39 m/s R-turn speed, Post-Breach surges to 51 m/s!
       if (this.breachBoostTimer > 0) {
         const boostTarget =
           MAX_RIDE_SPEED + (BREACH_BOOST_SPEED - MAX_RIDE_SPEED) * this.breachBoostFactor;
@@ -1250,7 +1259,7 @@ export class LeviathanStateMachine {
       } else if (brake || throttle < -0.1) {
         this.targetSpeed = MIN_RIDE_SPEED;
       } else if (hardPowerCarveNow) {
-        this.targetSpeed = Math.max(this.speed, 38.0);
+        this.targetSpeed = Math.max(this.speed, 39.0);
       } else if (surge && throttle >= 0) {
         this.targetSpeed = MAX_RIDE_SPEED;
       } else if (throttle > 0.1) {
@@ -1263,7 +1272,7 @@ export class LeviathanStateMachine {
         this.breachBoostTimer > 0 && this.targetSpeed > this.speed
           ? 5.5
           : hardPowerCarveNow
-          ? 4.6
+          ? 5.2
           : this.targetSpeed > this.speed
           ? 2.2
           : 2.3;
@@ -1273,12 +1282,12 @@ export class LeviathanStateMachine {
         Math.min(1.45, (this.speed - DEFAULT_RIDE_SPEED) / (MAX_RIDE_SPEED - DEFAULT_RIDE_SPEED))
       );
 
-      // Whip-fast explosive R-Turn steering: smooth authoritative cruising arcs -> razor-sharp 1.3 rad/s whip on [Q]+A/D!
-      const baseYawRate = 0.56 - Math.min(1, this.surgeFactor) * 0.08;
-      const carveYawBoost = this.carveFactor * (powerCarveHeld ? 0.78 : 0.16);
-      const maxYawRate = baseYawRate + carveYawBoost;
+      // Explosive Instant Whip "R-Turn" Steering (2.6x sharper yaw rate on [Q]+A/D!)
+      const baseYawRate = 0.52 - Math.min(1, this.surgeFactor) * 0.06;
+      const whipMult = powerCarveHeld && absSteer > 0.08 ? 1.0 + this.carveFactor * 1.65 : 1.0;
+      const maxYawRate = baseYawRate * whipMult;
       const desiredYawRate = -this.turnInput * maxYawRate;
-      const yawResponse = 3.0 + this.carveFactor * (powerCarveHeld ? 6.4 : 2.2);
+      const yawResponse = powerCarveHeld && absSteer > 0.08 ? 11.5 : 3.2;
       this.headYawRate += (desiredYawRate - this.headYawRate) * (1 - Math.exp(-yawResponse * dt));
       this.headYaw += this.headYawRate * dt;
 
