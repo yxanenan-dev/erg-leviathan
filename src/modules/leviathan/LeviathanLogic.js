@@ -321,15 +321,23 @@ export function solveSpineChain(
           : 0;
 
       if (isRidingSubmerge && i <= anteriorSpan) {
-        // Unbroken C2-smooth parabolic diving arch along anterior 18 rings (zero mid-body trough sag or head gap!)
+        // Variant A ("Sub-Surface Surf Dive"): head & anterior neck (0..4) plunge deeply into soft sand
+        // to build full breach momentum, while rider dorsal segments (5..9) stay semi-submerged so the
+        // upper carapace crest and Nomad's shoulders/head/scarf slice visibly through the surging wave!
         const uAnt = i / anteriorSpan;
-        const arch = Math.pow(0.5 * (1 + Math.cos(uAnt * Math.PI)), 0.84);
-        const targetRelY = headRelY * arch + cruiseRelY * (1 - arch);
+        const neckArch = Math.pow(0.5 * (1 + Math.cos(uAnt * Math.PI)), 1.65);
+        let targetRelY = headRelY * neckArch + cruiseRelY * (1 - neckArch);
+        // Keep rider dorsal segments (i >= 5) from burying the Nomad blind underground
+        if (i >= 5) {
+          const minSurfRelY = -curr.radius * 0.72;
+          if (targetRelY < minSurfRelY) targetRelY = minSurfRelY;
+        }
         const targetY = sandY + targetRelY;
-        const pullRate = 9.0 + arch * 4.2;
+        const pullRate = 9.0 + neckArch * 4.2;
         ny += (targetY - ny) * (1 - Math.exp(-pullRate * dt));
 
-        const minDiveY = sandY + Math.min(targetRelY, cruiseRelY) - 0.65;
+        const minDiveY =
+          i >= 5 ? sandY - curr.radius * 0.76 : sandY + Math.min(targetRelY, cruiseRelY) - 0.65;
         if (ny < minDiveY) ny = minDiveY;
       } else if (state === LeviathanState.RIDING && !isRidingSubmerge && i <= anteriorSpan) {
         // Smooth post-dive / cruising anterior wave continuity so emerging head never detaches from segs 1-16
@@ -1403,15 +1411,16 @@ export class LeviathanStateMachine {
         this.carveFactor
       );
 
-      // Compute Nomad dorsal sand submersion (0..1) from actual rider segment depth vs. fluid sand crest
+      // Compute Nomad dorsal sand submersion (0..1): Variant A surf dive keeps rider semi-submerged
+      // so screen-edge sand veil stays a crisp golden peripheral rush (never blinding full-screen brownout)
       const riderNode = this.nodes[RIDER_SEGMENT_INDEX];
       const sandAtRider = this.getSandHeight(riderNode.x, riderNode.z);
       const riderPerchY = riderNode.y + riderNode.radius * 1.11;
       const rawSub = Math.max(0, Math.min(1, (sandAtRider - (riderPerchY - 1.4)) / 3.2));
       const targetSub =
         this.divePhase === 'DIVING'
-          ? Math.max(rawSub, this.diveDepth * 0.92)
-          : rawSub * 0.72;
+          ? Math.min(0.38, Math.max(rawSub * 0.65, this.diveDepth * 0.34))
+          : rawSub * 0.52;
       this.sandSubmersion += (targetSub - this.sandSubmersion) * (1 - Math.exp(-7.5 * dt));
 
       this.distanceToFlank = 0;

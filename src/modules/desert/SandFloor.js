@@ -321,27 +321,27 @@ function createForegroundSandStreakTexture() {
 
   ctx.clearRect(0, 0, w, h);
   const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0.0, 'rgba(185, 119, 53, 0.0)');
-  g.addColorStop(0.26, 'rgba(214, 155, 84, 0.60)');
-  g.addColorStop(0.55, 'rgba(185, 119, 53, 0.80)');
-  g.addColorStop(0.85, 'rgba(138, 82, 34, 0.36)');
-  g.addColorStop(1.0, 'rgba(110, 65, 29, 0.0)');
+  g.addColorStop(0.0, 'rgba(232, 190, 126, 0.0)');
+  g.addColorStop(0.24, 'rgba(232, 190, 126, 0.42)'); // #e8be7e
+  g.addColorStop(0.52, 'rgba(219, 166, 98, 0.56)'); // #dba662
+  g.addColorStop(0.82, 'rgba(202, 148, 82, 0.22)');
+  g.addColorStop(1.0, 'rgba(186, 132, 68, 0.0)');
 
   ctx.save();
   ctx.scale(1, 2);
   ctx.fillStyle = g;
   ctx.beginPath();
-  ctx.arc(w * 0.5, h * 0.25, w * 0.34, 0, Math.PI * 2);
+  ctx.arc(w * 0.5, h * 0.25, w * 0.36, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
-  // Granular ochre/sienna flecks along the rushing streak
-  for (let i = 0; i < 24; i++) {
-    const t = (i + 0.5) / 24;
-    const py = 6 + t * (h - 12);
-    const px = w * 0.5 + Math.sin(i * 4.7) * (w * 0.22) * Math.sin(t * Math.PI);
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(214, 155, 84, 0.72)' : 'rgba(110, 65, 29, 0.58)';
-    ctx.fillRect(px, py, 2, 3);
+  // Soft sunlit golden-ochre sand grains along the rushing wind streak
+  for (let i = 0; i < 20; i++) {
+    const t = (i + 0.5) / 20;
+    const py = 8 + t * (h - 16);
+    const px = w * 0.5 + Math.sin(i * 4.7) * (w * 0.2) * Math.sin(t * Math.PI);
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(236, 196, 134, 0.48)' : 'rgba(212, 158, 92, 0.36)';
+    ctx.fillRect(px, py, 2, 2);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -687,9 +687,20 @@ export class SandFloor {
           const ndH = distH / rH;
           const dRing = (ndH - 1.25) / 0.52;
           const rEnv = Math.exp(-dRing * dRing);
-          const hDive = 5.4 * pd.w * rEnv * churn;
+          // Suppress rear corridor directly behind the rider so no sand wall blocks the trailing camera,
+          // while bow & both lateral flanks heave dramatically and rear trail carves open as a clear trough!
+          const rearT = Math.max(0.0, Math.min(1.0, (rH * 0.15 - along) / (rH * 1.0)));
+          const rearSmooth = rearT * rearT * (3.0 - 2.0 * rearT);
+          const rearLat = across / (rH * 1.18);
+          const rearCorridor = rearSmooth * Math.exp(-(rearLat * rearLat));
+          const hDive = 5.4 * pd.w * rEnv * churn * (1.0 - rearCorridor);
           if (hDive > 0.02) {
             extraH += hDive;
+          }
+          const rtShift = (along + rH * 1.15) / (rH * 1.25);
+          const hRearTrough = -2.8 * pd.w * rearCorridor * Math.exp(-(rtShift * rtShift));
+          if (hRearTrough < -0.02) {
+            extraH += hRearTrough;
           }
         }
       }
@@ -740,7 +751,7 @@ export class SandFloor {
    * Installs True GPU Vertex-Displaced Sand Plowing & Matte Desert PBR Shading:
    * - Exact GPU dune height field matching JS `getSandHeight(x, z)` (0 CPU rebuild cost on snap!)
    * - Active sand sheet (`includePlow=true`): 48-slot GPU Plow Trail (-4.25m canyon trenches, +5.15m
-   *   twin side berms) + live churning 3D Bow-Wall & diving sand-swell collar
+   *   twin side berms) + live churning 3D Bow-Wall & bow/flank dive swell with clear rear corridor
    * - Outer horizon sheet (`includePlow=false`): skips the 48-slot plow loop completely for GPU savings
    * - Broad natural 250m Approaching Rolling Sand Wave (8.5–10.5m max, smooth 0.25s breach collapse)
    * - Directional sun in-scattering aerial haze + ultra-subtle dry golden quartz crest micro-sparkle (#f7cf86)
@@ -809,7 +820,7 @@ export class SandFloor {
               }
             }
 
-            // 2. Live Churning 3D Bow-Wall (+4.5m..+6.4m) & Diving Sand Mound ahead of plowing head
+            // 2. Live Churning 3D Bow-Wall (+4.5m..+6.4m) & Bow/Flank Dive Swell with Clear Rear Corridor
             if (uPlowHead.w > 0.05) {
               vec2 dH = p - uPlowHead.xy;
               float rH = max(5.0, uPlowHead.z);
@@ -836,17 +847,28 @@ export class SandFloor {
                   bermMask = max(bermMask, bowEnv * 0.95);
                 }
 
-                // Ring-hugging 3D sand-swell mound during SPACE dives so the diving arch plunges into real heaving sand
+                // Bow & lateral flank dive swell during SPACE dives, keeping rear corridor cleanly carved open!
                 if (uPlowDir.w > 0.05) {
                   float distH = sqrt(max(distSqH, 0.01));
                   float ndH = distH / rH;
                   float dRing = (ndH - 1.25) / 0.52;
                   float rEnv = exp(-dRing * dRing);
-                  float hDive = 5.4 * uPlowDir.w * rEnv * churn;
+                  float rearT = clamp((rH * 0.15 - along) / (rH * 1.0), 0.0, 1.0);
+                  float rearSmooth = rearT * rearT * (3.0 - 2.0 * rearT);
+                  float rearLat = across / (rH * 1.18);
+                  float rearCorridor = rearSmooth * exp(-(rearLat * rearLat));
+                  float hDive = 5.4 * uPlowDir.w * rEnv * churn * (1.0 - rearCorridor);
                   if (hDive > 0.02) {
                     extraH += hDive;
                     extraGrad += (dH / distH) * ((-2.0 * dRing / (0.52 * rH)) * hDive);
-                    bermMask = max(bermMask, rEnv * uPlowDir.w);
+                    bermMask = max(bermMask, rEnv * uPlowDir.w * (1.0 - rearCorridor));
+                  }
+                  float rtShift = (along + rH * 1.15) / (rH * 1.25);
+                  float hRearTrough = -2.8 * uPlowDir.w * rearCorridor * exp(-(rtShift * rtShift));
+                  if (hRearTrough < -0.02) {
+                    extraH += hRearTrough;
+                    extraGrad += rDir * ((-2.0 * rearLat / (rH * 1.18)) * hRearTrough);
+                    trenchMask = max(trenchMask, rearCorridor * uPlowDir.w * 0.85);
                   }
                 }
               }
@@ -1321,7 +1343,7 @@ export class SandFloor {
       color: 0xffffff,
       map: this._fgSandTex,
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.34,
       depthWrite: false,
       side: THREE.DoubleSide,
       fog: false,

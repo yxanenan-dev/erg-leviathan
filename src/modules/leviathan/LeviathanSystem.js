@@ -494,6 +494,10 @@ export class LeviathanSystem {
     this._headGroup = null;
     this._crownPetalsMesh = null;
     this._mawTeethMesh = null;
+    this._petalFlare = 0;
+    this._petalParent = new THREE.Object3D();
+    this._petalDummy = new THREE.Object3D();
+    this._petalParent.add(this._petalDummy);
 
     // 3 pairs of curved interactive dorsal prying scales (segments 4, 5, 6 directly ahead of rider)
     this._prySegmentIndices = [4, 5, 6];
@@ -870,12 +874,14 @@ export class LeviathanSystem {
           '#include <common>',
           `#include <common>
           varying vec3 vLevWorldPos;
-          varying vec3 vLevWorldNormal;`
+          varying vec3 vLevWorldNormal;
+          varying vec2 vLevUv;`
         )
         .replace(
           '#include <defaultnormal_vertex>',
           `#include <defaultnormal_vertex>
-          vLevWorldNormal = normalize((vec4(transformedNormal, 0.0) * viewMatrix).xyz);`
+          vLevWorldNormal = normalize((vec4(transformedNormal, 0.0) * viewMatrix).xyz);
+          vLevUv = uv;`
         )
         .replace(
           '#include <worldpos_vertex>',
@@ -893,21 +899,32 @@ export class LeviathanSystem {
           `#include <common>
           uniform vec3 uSunDir;
           varying vec3 vLevWorldPos;
-          varying vec3 vLevWorldNormal;`
+          varying vec3 vLevWorldNormal;
+          varying vec2 vLevUv;`
         )
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
           vec3 levWN = normalize(vLevWorldNormal);
-          float levDustUp = smoothstep(0.45, 0.92, levWN.y);
-          float levDustPatch = 0.72 + 0.28 * sin(vLevWorldPos.x * 0.27 + vLevWorldPos.z * 0.19);
-          vec3 levSettledSand = vec3(0.62, 0.35, 0.12);
-          diffuseColor.rgb = mix(diffuseColor.rgb, levSettledSand, levDustUp * levDustPatch * 0.34);`
+          // Deepen inter-ring overlap crevices near anterior/posterior ring seams so overhead views keep ancient weight
+          float levRingEdge = max(
+            smoothstep(0.24, 0.0, vLevUv.y),
+            smoothstep(0.76, 1.0, vLevUv.y)
+          );
+          float levScuteGroove = pow(abs(sin(vLevUv.x * 43.982297)), 8.0);
+          diffuseColor.rgb *= (1.0 - levRingEdge * 0.42 - levScuteGroove * 0.14);
+
+          // Wind-settled dry golden-ochre ridge dust on upward-facing carapace normals with weathered micro-patch breakup
+          float levDustUp = smoothstep(0.42, 0.90, levWN.y);
+          float levDustPatch = 0.62 + 0.38 * sin(vLevWorldPos.x * 0.31 + vLevWorldPos.z * 0.23) * cos(vLevWorldPos.x * 0.13 - vLevWorldPos.z * 0.29);
+          float levCrestSun = smoothstep(0.15, 0.85, dot(levWN, uSunDir));
+          vec3 levSettledSand = mix(vec3(0.54, 0.30, 0.11), vec3(0.76, 0.47, 0.19), levCrestSun);
+          diffuseColor.rgb = mix(diffuseColor.rgb, levSettledSand, levDustUp * levDustPatch * (1.0 - levRingEdge * 0.7) * 0.44);`
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-          roughnessFactor = mix(roughnessFactor, 0.98, levDustUp * 0.45);`
+          roughnessFactor = mix(roughnessFactor, 0.98, levDustUp * 0.52);`
         )
         .replace(
           '#include <opaque_fragment>',
@@ -922,7 +939,7 @@ export class LeviathanSystem {
           #include <opaque_fragment>`
         );
     };
-    material.customProgramCacheKey = () => 'erg-carapace-weathering-v1';
+    material.customProgramCacheKey = () => 'erg-carapace-weathering-v2';
   }
 
   /** @param {number} maxAnisotropy */
@@ -1663,7 +1680,7 @@ export class LeviathanSystem {
     this._sMode.fill(0);
     this._root.add(this._sandSprayMesh);
 
-    // 2. Layer 1: Ballistic loose granular sand flecks & cascading sand sheets (400 instanced, powdery grain texture!)
+    // 2. Layer 1: Soft sunlit golden-ochre wind-blown sand spray streaks (400 instanced, feathered edges, zero harsh splinters!)
     const rW = 32;
     const rH = 64;
     const ribCanvas = document.createElement('canvas');
@@ -1676,28 +1693,29 @@ export class LeviathanSystem {
       const ny = (y / (rH - 1)) * 2 - 1;
       for (let x = 0; x < rW; x++) {
         const nx = (x / (rW - 1)) * 2 - 1;
-        const widthEnv = Math.max(0.06, 1.0 - ny * ny * 1.08);
-        const ex = nx / (widthEnv * 0.76);
-        const ey = ny / 0.86;
+        const widthEnv = Math.max(0.08, 1.0 - ny * ny * 0.96);
+        const ex = nx / (widthEnv * 0.84);
+        const ey = ny / 0.92;
         const r2 = ex * ex + ey * ey;
         let alpha = 0;
         let grainTone = 0.5;
         if (r2 < 1.0) {
-          const core = Math.pow(1.0 - r2, 1.45);
-          // Powdery granular breakup: crisp dense sand grains + wispy amber trail (ZERO smooth foam look!)
+          // Soft feathered radial/axial falloff replacing sharp dark splinter edges
+          const core = Math.pow(1.0 - r2, 2.25);
           const g1 = (((Math.sin(x * 17.7 + y * 53.3) * 43758.5453) % 1) + 1) % 1;
           const g2 = (((Math.sin(x * 39.1 + y * 11.9) * 19283.7) % 1) + 1) % 1;
-          const speck = g1 > 0.58 ? 1.15 : 0.42 + g2 * 0.45;
+          const speck = 0.55 + g1 * 0.35 + g2 * 0.22;
           alpha = core * speck;
-          grainTone = g1 * 0.65 + g2 * 0.35;
+          grainTone = g1 * 0.6 + g2 * 0.4;
         }
         const idx = (y * rW + x) * 4;
         const vNorm = y / (rH - 1);
-        const warm = 0.68 + grainTone * 0.3 - vNorm * 0.16;
-        rData[idx] = Math.min(214, Math.max(110, Math.round(214 * warm)));
-        rData[idx + 1] = Math.min(155, Math.max(65, Math.round(155 * warm)));
-        rData[idx + 2] = Math.min(84, Math.max(29, Math.round(84 * warm)));
-        rData[idx + 3] = Math.round(Math.min(1, alpha) * 224);
+        // Sunlit golden-ochre palette (#dba662 -> #e8be7e) with gentle tail fade
+        const warm = 0.9 + grainTone * 0.14 - vNorm * 0.08;
+        rData[idx] = Math.min(238, Math.max(198, Math.round(226 * warm)));
+        rData[idx + 1] = Math.min(198, Math.max(152, Math.round(178 * warm)));
+        rData[idx + 2] = Math.min(136, Math.max(88, Math.round(112 * warm)));
+        rData[idx + 3] = Math.round(Math.min(1, alpha) * 188);
       }
     }
     rCtx.putImageData(rImg, 0, 0);
@@ -1710,9 +1728,9 @@ export class LeviathanSystem {
     const ribbonMat = new THREE.MeshBasicMaterial({
       map: ribbonTex,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.38,
       depthWrite: false,
-      alphaTest: 0.02,
+      alphaTest: 0.012,
       side: THREE.DoubleSide,
     });
     this._geometries.push(ribbonGeo);
@@ -1723,7 +1741,7 @@ export class LeviathanSystem {
     this._sandRibbonMesh.castShadow = false;
     this._sandRibbonMesh.receiveShadow = false;
     this._sandRibbonMesh.renderOrder = 5;
-    this._cScratch.setRGB(0.84, 0.61, 0.33);
+    this._cScratch.setRGB(0.91, 0.74, 0.48);
     for (let i = 0; i < this._maxSandRibbons; i++) {
       this._sandRibbonMesh.setColorAt(i, this._cScratch);
     }
@@ -1930,11 +1948,11 @@ export class LeviathanSystem {
     if (this._sandRibbonMesh) {
       const pick = idx % 3;
       if (pick === 0) {
-        this._cScratch.setRGB(0.88, 0.64, 0.35); // sunlit golden-ochre #d69b54
+        this._cScratch.setRGB(0.92, 0.76, 0.5); // sunlit sand spray #e8be7e
       } else if (pick === 1) {
-        this._cScratch.setRGB(0.76, 0.49, 0.22); // warm dune amber #b97735
+        this._cScratch.setRGB(0.87, 0.67, 0.4); // warm golden-ochre #dba662
       } else {
-        this._cScratch.setRGB(0.56, 0.34, 0.15); // deep shadow sienna #6e411d
+        this._cScratch.setRGB(0.81, 0.59, 0.33); // soft amber-ochre
       }
       this._sandRibbonMesh.setColorAt(idx, this._cScratch);
       this._ribbonColorDirty = true;
@@ -2446,9 +2464,9 @@ export class LeviathanSystem {
         rad = 13.5;
         bowIntensity = 0.0; // Approaching tsunami wave handled directly by uWakeTsunami
       } else {
-        // Pick active sand-crossing segment (shifts back along the diving arch during SPACE dives!)
+        // Keep bow-wave & dive swell anchored at the plunging anterior prow/neck (segs 2..4, ahead of rider!)
         const activeIdx = isDiving
-          ? Math.min(12, 2 + Math.round(this._sim.diveDepth * 8))
+          ? Math.min(4, 2 + Math.round(this._sim.diveDepth * 2))
           : st === LeviathanState.DISMOUNTING
           ? 4
           : 2;
@@ -3187,6 +3205,74 @@ export class LeviathanSystem {
   }
 
   /**
+   * Animates the 16 articulated anterior crown petals & rear tiered ridge plates (0 GC):
+   * - Flares open (+18°..+26°) during BREACHING, high-speed surge, and [SPACE] porpoise eruptions
+   * - Subtle organic breathing pulse while CRUISING / RIDING
+   * - Tucks sleekly inward (-12°) when plunging into DIVING or subterranean sand
+   * @param {number} dt
+   */
+  _updateCrownPetals(dt) {
+    if (!this._crownPetalsMesh || !this._headGroup || !this._headGroup.visible) return;
+    const st = this._sim.state;
+    const t = this._sim.elapsedTime;
+    const isPorpoising =
+      st === LeviathanState.BREACHING ||
+      (st === LeviathanState.RIDING &&
+        (this._sim.divePhase === 'BREACHING' || this._sim.airborneFactor > 0.2));
+    const isSubmerging =
+      st === LeviathanState.DISMOUNTING ||
+      (st === LeviathanState.RIDING &&
+        (this._sim.divePhase === 'DIVING' || this._sim.diveDepth > 0.25));
+
+    let targetFlare;
+    if (isPorpoising) {
+      // Wide predatory flare (+19°..+25°) during breaches & porpoise eruptions
+      targetFlare = 0.36 + Math.sin(t * 7.5) * 0.055 + this._sim.airborneFactor * 0.06;
+    } else if (isSubmerging) {
+      // Sleek hydrodynamic tuck (-12°) plunging into soft dune sand
+      targetFlare = -0.21;
+    } else {
+      // Living breathing pulse during cruising/riding + open flare (+18°..+22°) at high-speed surge
+      const breath = Math.sin(t * 2.4) * 0.052;
+      const surgeFlare = Math.min(1.0, this._sim.surgeFactor) * 0.28 + this._sim.carveFactor * 0.1;
+      targetFlare = breath + surgeFlare;
+    }
+
+    const flareRate = isPorpoising || isSubmerging ? 9.5 : 5.2;
+    this._petalFlare += (targetFlare - this._petalFlare) * (1 - Math.exp(-flareRate * dt));
+
+    const headScale = HEAD_RADIUS / 5.4;
+    const petalCount = 8;
+    const parent = this._petalParent;
+    const dummy = this._petalDummy;
+    let pIdx = 0;
+
+    for (let p = 0; p < petalCount; p++) {
+      const ang = (p / petalCount) * Math.PI * 2 + Math.PI / 8;
+      const phaseWave = Math.sin(t * 3.1 + p * 0.785) * 0.018;
+      const flare = this._petalFlare + phaseWave;
+      parent.rotation.set(0, 0, ang);
+      dummy.position.set(0, HEAD_RADIUS * (0.94 + flare * 0.14), 0.85 * headScale);
+      dummy.rotation.set(0.24 - flare, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      parent.updateMatrixWorld(true);
+      this._crownPetalsMesh.setMatrixAt(pIdx++, dummy.matrixWorld);
+    }
+    for (let p = 0; p < petalCount; p++) {
+      const ang = (p / petalCount) * Math.PI * 2;
+      const phaseWave = Math.sin(t * 2.7 + p * 0.785 + 0.4) * 0.014;
+      const flare = this._petalFlare * 0.72 + phaseWave;
+      parent.rotation.set(0, 0, ang);
+      dummy.position.set(0, HEAD_RADIUS * (1.04 + flare * 0.11), -1.35 * headScale);
+      dummy.rotation.set(0.32 - flare, 0, 0);
+      dummy.scale.set(1.18, 0.9, 1.24);
+      parent.updateMatrixWorld(true);
+      this._crownPetalsMesh.setMatrixAt(pIdx++, dummy.matrixWorld);
+    }
+    this._crownPetalsMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /**
    * Standard module lifecycle: update(dt).
    * @param {number} dt Clamped delta time in seconds
    * @param {{
@@ -3215,6 +3301,7 @@ export class LeviathanSystem {
 
     this._sim.step(dt, this._simInputs);
     this._updateBodyVisuals();
+    this._updateCrownPetals(dt);
     this._updateScaleHooks();
     this._updateFurrowTrail(dt);
     this._updateParticlesAndFX(dt);

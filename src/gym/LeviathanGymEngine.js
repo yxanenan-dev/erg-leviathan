@@ -2244,21 +2244,21 @@ export class LeviathanGymEngine {
     const carveFactor = this._state.leviathanCarveFactor;
     const carveSigned = this._state.leviathanCarveSigned;
 
-    // Crisp return behind dorsal crest with zero jelly wobble when releasing [Q]
+    // Crisp return behind dorsal crest with zero jelly wobble when releasing [Q] or exiting [SPACE] dive
     const smoothK = 1 - Math.exp(-(carveFactor > 0.05 ? 9.2 : 10.2) * dt);
     const targetDist =
-      8.4 +
+      8.8 +
       this._camZoomBias * 1.4 +
       surge * 1.15 +
-      airborne * 2.8 -
-      diveDepth * 0.9 +
+      airborne * 2.8 +
+      diveDepth * 3.2 +
       carveFactor * 1.3;
-    // Heroic low-flank 3/4 trailing vantage clear above the displaced sand berm framing the full horizontal silhouette!
+    // Overhead Dive-Track elevation (+4.6m) during [SPACE] dive; low-flank 3/4 vantage during [Q] carve
     const targetHeight =
       3.1 +
       surge * 0.24 +
-      airborne * 1.15 -
-      diveDepth * 0.55 -
+      airborne * 1.15 +
+      diveDepth * 4.6 -
       carveFactor * 1.85;
     // Position outside the carving flank at ~28° trailing angle so rider body & legs read broadside (zero head-on foreshortening!)
     const targetLat = 0.36 - turn * 0.55 - carveSigned * 5.2;
@@ -2277,12 +2277,12 @@ export class LeviathanGymEngine {
       anchor.z + cosY * this._camRideDist - sinY * this._camRideLat
     );
 
-    // Aim inward across the turned horizontal rider, taut diagonal cables, and giant dark-chitin slope
-    const lookFwd = 26.0 + airborne * 6.5 - carveFactor * 17.5;
+    // Pitch gently downward toward the surging bow wave, semi-submerged Nomad, and open desert/mesas ahead
+    const lookFwd = 26.0 + airborne * 6.5 + diveDepth * 6.0 - carveFactor * 17.5;
     const lookLat = 0.22 - turn * 0.45 - carveSigned * 1.45;
     this._vRideTarget.set(
       anchor.x + fwd.x * lookFwd - cosY * lookLat,
-      anchor.y + 1.35 + airborne * 1.6 - diveDepth * 0.65 + carveFactor * 0.45,
+      anchor.y + 1.45 + airborne * 1.6 - diveDepth * 0.35 + carveFactor * 0.45,
       anchor.z + fwd.z * lookFwd + sinY * lookLat
     );
   }
@@ -2642,8 +2642,12 @@ export class LeviathanGymEngine {
       (this._vDesiredCam.z + this._camAnchorPos.z) * 0.5
     );
     const camGround = Math.max(camGroundAtCam, camGroundAtMid);
-    const minClearance =
-      st === LeviathanState.RIDING && this._state.leviathanCarveFactor > 0.12 ? 1.45 : 1.15;
+    const isDiveActive = st === LeviathanState.RIDING && this._state.leviathanDiveDepth > 0.08;
+    const minClearance = isDiveActive
+      ? 1.65
+      : st === LeviathanState.RIDING && this._state.leviathanCarveFactor > 0.12
+      ? 1.45
+      : 1.15;
     if (this._vDesiredCam.y < camGround + minClearance) {
       this._vDesiredCam.y = camGround + minClearance;
     }
@@ -2716,7 +2720,7 @@ export class LeviathanGymEngine {
       (finalCamX + this._camAnchorPos.x) * 0.5,
       (finalCamZ + this._camAnchorPos.z) * 0.5
     );
-    const finalFloor = Math.max(finalGroundAtCam, finalGroundAtMid) + 1.15;
+    const finalFloor = Math.max(finalGroundAtCam, finalGroundAtMid) + (isDiveActive ? 1.65 : 1.15);
     const finalCamY = Math.max(finalFloor, this._camPos.y + shakeY + this._camDipOffset);
 
     this._camera.position.set(finalCamX, finalCamY, finalCamZ);
