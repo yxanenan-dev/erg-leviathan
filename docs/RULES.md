@@ -1,10 +1,8 @@
 # PROJECT RULES & ARCHITECTURE CONTRACT (IMMUTABLE)
 
 ## 1. Tech Stack & Module Loading
-- Pure HTML5, CSS3, ES6+ JavaScript Modules (NO npm, NO webpack/vite, NO build step).
-- Three.js pinned version via `<script type="importmap">` in every HTML entry point:
-  - `"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"`
-  - `"three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"`
+- Pure Three.js (`WebGLRenderer`, WebGL2) with ES6+/TypeScript modules in the existing Vite setup (or standalone HTML entry points if present).
+- NEVER use WebGPU, TSL, or React Three Fiber (R3F).
 - Procedural geometry & procedural Canvas/Shader textures ONLY. Zero external `.glb`, `.obj`, `.png`, or `.mp3` dependencies.
 
 ## 2. World Units & Coordinate System
