@@ -2225,22 +2225,22 @@ export class NomadRig {
     const absL = Math.abs(lThigh);
     const absR = Math.abs(rThigh);
 
-    // Weighted heavy-linen coat-tail clearance without flying up like cardboard flaps
+    // Weighted heavy-linen coat-tail clearance scaled to thigh pitch for sprint knee drive & jump tuck
     this.bones.skirtFront.rotation.x = Math.min(
-      0.48,
-      0.045 + maxForwardLeg * 0.54 + (sliding ? 0.24 : 0) + windSway * 0.45
+      0.72,
+      0.045 + maxForwardLeg * 0.68 + (sliding ? 0.24 : 0) + windSway * 0.45
     );
     this.bones.skirtBack.rotation.x = Math.min(
-      0.5,
-      0.045 + maxBackLeg * 0.52 + speedNorm * 0.16 + (sliding ? 0.22 : 0) + windSway * 0.7
+      0.68,
+      0.045 + maxBackLeg * 0.66 + speedNorm * 0.16 + (sliding ? 0.22 : 0) + windSway * 0.7
     );
     this.bones.skirtL.rotation.x = Math.min(
-      0.36,
-      0.05 + absL * 0.3 + (sliding ? 0.18 : 0) + windSway * 0.45
+      0.42,
+      0.05 + absL * 0.34 + (sliding ? 0.18 : 0) + windSway * 0.45
     );
     this.bones.skirtR.rotation.x = Math.min(
-      0.36,
-      0.05 + absR * 0.3 + (sliding ? 0.18 : 0) - windSway * 0.45
+      0.42,
+      0.05 + absR * 0.34 + (sliding ? 0.18 : 0) - windSway * 0.45
     );
 
     // Weighted rope cord tail gentle swing (stays cleanly outside front-left skirt panel)
