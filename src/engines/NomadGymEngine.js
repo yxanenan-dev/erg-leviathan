@@ -225,12 +225,12 @@ export class NomadGymEngine {
   }
 
   init() {
-    // 1. Renderer (Pure WebGL2, ACESFilmicToneMapping, PCFSoftShadowMap, DPR capped at 2)
+    // 1. Renderer (Pure WebGL2, ACESFilmicToneMapping, PCFSoftShadowMap, smart DPR cap 1.5 for locked 60 FPS)
     this._renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this._renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this._renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this._renderer.setSize(this._container.clientWidth || window.innerWidth, this._container.clientHeight || window.innerHeight);
     this._renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this._renderer.toneMappingExposure = 1.08;
@@ -357,11 +357,11 @@ export class NomadGymEngine {
     this.state.getDisplacedSandHeight = combinedDisplaced;
     this.state.getSandNormal = combinedNormal;
 
-    // High-resolution sculpted mesh covering x in [-56, +56], z in [-52, +32]
+    // Sculpted steep dune ridge mesh covering x in [-56, +56], z in [-52, +32] (72x56 for locked 60 FPS)
     const width = 112;
     const depth = 86;
-    const segX = 112;
-    const segZ = 86;
+    const segX = 72;
+    const segZ = 56;
     const centerZ = -10;
 
     const geo = new THREE.PlaneGeometry(width, depth, segX, segZ);
